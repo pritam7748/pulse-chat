@@ -5,7 +5,7 @@
  */
 export const APP_CONFIG = {
   supabaseUrl: 'https://kecuyxhxivfaktsclgik.supabase.co',
-  supabaseAnonKey: 'PASTE_YOUR_SUPABASE_ANON_OR_PUBLISHABLE_KEY',
+  supabaseAnonKey: 'sb_publishable_ROPTUtMHSIJanZuSKNXWdA_KPJO17GW',
   /** Owner WhatsApp/SMS number with country code (digits only, e.g. 919876543210) */
   verifierPhoneNumber: '919876543210',
   /** Admin @username who can approve incoming WhatsApp/SMS reverse verifications */

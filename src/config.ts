@@ -12,6 +12,9 @@ export const APP_CONFIG = {
   adminUsernames: ['its_pritam', 'mr_pritam'] as readonly string[],
   /** Require reverse WhatsApp/SMS phone verification before chatting */
   requirePhoneVerification: true,
+  /** Direct download URL for the latest signed Android APK release */
+  apkDownloadUrl:
+    'https://github.com/pritam7748/pulse-chat/releases/latest/download/app-release.apk',
   /** Default STUN + Metered TURN servers so 4G CGNAT calls connect automatically */
   defaultIceServers: [
     { urls: 'stun:stun.l.google.com:19302' },

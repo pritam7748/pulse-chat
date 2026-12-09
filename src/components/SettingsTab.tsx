@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   LogOut,
   Server,
   Share2,
   ShieldCheck,
   User,
 } from 'lucide-react';
-import { hasConfiguredAppConfig, isAdminUsername } from '../config';
+import { APP_CONFIG, hasConfiguredAppConfig, isAdminUsername } from '../config';
 import type { ServerConfig, UserProfile } from '../types';
 import { encodeServerInviteCode } from '../utils/username';
 
@@ -292,6 +294,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <span>Share Invite</span>
           </button>
         </div>
+
+        {!Capacitor.isNativePlatform() && (
+          <a
+            href={APP_CONFIG.apkDownloadUrl}
+            download="PulseChat.apk"
+            target="_blank"
+            rel="noreferrer"
+            className="w-full py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Download Android App (APK)</span>
+          </a>
+        )}
       </section>
 
       {/* Optional Free TURN Server for Strict 4G Networks */}

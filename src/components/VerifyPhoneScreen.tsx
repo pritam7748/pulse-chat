@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   CheckCircle2,
+  Download,
   LogOut,
   MessageSquare,
   RefreshCw,
@@ -116,6 +118,19 @@ export const VerifyPhoneScreen: React.FC<VerifyPhoneScreenProps> = ({
               {checking ? 'Checking...' : 'I Sent It — Check Verification Status'}
             </span>
           </button>
+
+          {!Capacitor.isNativePlatform() && (
+            <a
+              href={APP_CONFIG.apkDownloadUrl}
+              download="PulseChat.apk"
+              target="_blank"
+              rel="noreferrer"
+              className="w-full py-3 px-4 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 font-semibold text-xs flex items-center justify-center gap-2"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download Android App (APK)</span>
+            </a>
+          )}
         </div>
       </div>
 

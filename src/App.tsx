@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { CircleDot, MessageCircle, Phone, Settings } from 'lucide-react';
+import { CircleDot, Download, MessageCircle, Phone, Settings } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { CallOverlay } from './components/CallOverlay';
 import { CallsTab } from './components/CallsTab';
@@ -931,6 +931,18 @@ export function App() {
               </p>
             </div>
           </div>
+          {!Capacitor.isNativePlatform() && (
+            <a
+              href={APP_CONFIG.apkDownloadUrl}
+              download="PulseChat.apk"
+              target="_blank"
+              rel="noreferrer"
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold flex items-center gap-1 shrink-0 shadow-xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Get APK</span>
+            </a>
+          )}
         </div>
       </header>
 

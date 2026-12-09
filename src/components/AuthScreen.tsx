@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { AtSign, Lock, Phone, Settings2, User } from 'lucide-react';
-import { hasConfiguredAppConfig } from '../config';
+import { Capacitor } from '@capacitor/core';
+import { AtSign, Download, Lock, Phone, Settings2, Smartphone, User } from 'lucide-react';
+import { APP_CONFIG, hasConfiguredAppConfig } from '../config';
 
 interface AuthScreenProps {
   loading: boolean;
@@ -66,6 +67,34 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </button>
           )}
         </div>
+
+        {!Capacitor.isNativePlatform() && (
+          <a
+            href={APP_CONFIG.apkDownloadUrl}
+            download="PulseChat.apk"
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 transition"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-500 text-slate-950 flex items-center justify-center shrink-0">
+                <Smartphone className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white truncate">
+                  Download PulseChat Android App
+                </p>
+                <p className="text-[11px] text-emerald-200 truncate">
+                  Install the latest signed APK for background calls
+                </p>
+              </div>
+            </div>
+            <span className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold flex items-center gap-1 shrink-0">
+              <Download className="w-3.5 h-3.5" />
+              <span>APK</span>
+            </span>
+          </a>
+        )}
 
         <div className="grid grid-cols-2 gap-2 bg-white/10 p-1 rounded-2xl">
           <button

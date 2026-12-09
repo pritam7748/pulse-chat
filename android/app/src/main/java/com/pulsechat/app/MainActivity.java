@@ -1,7 +1,10 @@
 package com.pulsechat.app;
 
 import android.Manifest;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
 import androidx.core.app.ActivityCompat;
@@ -16,9 +19,38 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(PulseBackgroundPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         ensureWebRtcPermissions();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        PulseSyncService.setAppInForeground(true);
+        SharedPreferences prefs = getSharedPreferences(
+            PulseSyncService.PREFS_NAME,
+            MODE_PRIVATE
+        );
+        String u = prefs.getString(PulseSyncService.KEY_USERNAME, "");
+        String url = prefs.getString(PulseSyncService.KEY_URL, "");
+        String k = prefs.getString(PulseSyncService.KEY_KEY, "");
+        if (u != null && !u.isEmpty() && url != null && !url.isEmpty() && k != null && !k.isEmpty()) {
+            try {
+                ContextCompat.startForegroundService(
+                    this,
+                    new Intent(this, PulseSyncService.class)
+                );
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    @Override
+    public void onPause() {
+        PulseSyncService.setAppInForeground(false);
+        super.onPause();
     }
 
     private void ensureWebRtcPermissions() {
@@ -30,6 +62,11 @@ public class MainActivity extends BridgeActivity {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             missing.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.POST_NOTIFICATIONS);
         }
         if (!missing.isEmpty()) {
             ActivityCompat.requestPermissions(

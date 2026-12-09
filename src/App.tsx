@@ -13,8 +13,13 @@ import { StatusTab } from './components/StatusTab';
 import { VerifyPhoneScreen } from './components/VerifyPhoneScreen';
 import { APP_CONFIG, isAdminUsername } from './config';
 import {
+  startAndroidBackgroundSync,
+  stopAndroidBackgroundSync,
+} from './services/backgroundSync';
+import {
   ensureCallNotificationPermission,
   notifyIncomingCallInBackground,
+  notifyNewMessageInBackground,
 } from './services/callNotifications';
 import {
   approvePhoneVerification,
@@ -137,6 +142,27 @@ export function App() {
     }
   }, [myUsername]);
 
+  useEffect(() => {
+    if (!myUsername || !serverConfig) return;
+    const isVerified =
+      !APP_CONFIG.requirePhoneVerification ||
+      Boolean(myProfile?.phone_verified) ||
+      isAdmin;
+    if (isVerified) {
+      void startAndroidBackgroundSync(
+        myUsername,
+        serverConfig.supabaseUrl,
+        serverConfig.supabaseAnonKey,
+      );
+    }
+  }, [
+    myUsername,
+    myProfile?.phone_verified,
+    isAdmin,
+    serverConfig?.supabaseUrl,
+    serverConfig?.supabaseAnonKey,
+  ]);
+
   const loadAllData = useCallback(async () => {
     if (!sb || !myUsername) return;
     try {
@@ -221,8 +247,18 @@ export function App() {
               setMessages((prev) =>
                 prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
               );
-              if (msg.receiver_username === myUsername) {
+              if (msg.receiver_username === myUsername && !msg.deleted_for_everyone) {
                 playMessageSound();
+                if (
+                  document.hidden ||
+                  activePeerRef.current?.username !== msg.sender_username
+                ) {
+                  void notifyNewMessageInBackground(
+                    msg.sender_username,
+                    msg.kind,
+                    msg.body,
+                  );
+                }
                 const peerName = msg.sender_username;
                 setProfiles((prev) => {
                   if (prev.some((p) => p.username === peerName)) return prev;
@@ -269,6 +305,7 @@ export function App() {
             const oldRow = payload.old as { username?: string };
             if (oldRow?.username === myUsername) {
               clearCurrentUsername();
+              void stopAndroidBackgroundSync();
               setMyProfile(null);
               setActivePeer(null);
               setAuthError('Your registration was rejected by the admin.');
@@ -884,6 +921,7 @@ export function App() {
         }}
         onSignOut={() => {
           clearCurrentUsername();
+          void stopAndroidBackgroundSync();
           setMyProfile(null);
           setActivePeer(null);
         }}
@@ -1071,6 +1109,7 @@ export function App() {
             onOpenServerConfig={() => setEditingServer(true)}
             onSignOut={() => {
               clearCurrentUsername();
+              void stopAndroidBackgroundSync();
               setMyProfile(null);
               setActivePeer(null);
             }}

@@ -1,4 +1,5 @@
-# Add project specific ProGuard rules here.
+# Keep PulseChat Capacitor plugin, background service, and boot receiver intact in R8 builds
+-keep class com.pulsechat.app.** { *; }
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.
 #

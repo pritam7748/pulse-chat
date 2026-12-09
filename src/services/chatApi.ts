@@ -1,0 +1,336 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type {
+  CallLogEntry,
+  CallType,
+  ChatMessage,
+  MessageKind,
+  StatusPost,
+  UserProfile,
+} from '../types';
+import {
+  generateSalt,
+  hashSecret,
+  validateUsername,
+} from '../utils/username';
+
+const MEDIA_BUCKET = 'pulse-media';
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB
+
+export async function registerAccount(
+  sb: SupabaseClient,
+  input: { username: string; password: string; displayName: string },
+): Promise<UserProfile> {
+  const check = validateUsername(input.username);
+  if (!check.valid) throw new Error(check.error);
+  if (input.password.length < 4) {
+    throw new Error('Password must be at least 4 characters.');
+  }
+
+  const { data: existing } = await sb
+    .from('profiles')
+    .select('username')
+    .eq('username', check.normalized)
+    .maybeSingle();
+
+  if (existing) {
+    throw new Error(`@${check.normalized} is already taken. Try signing in or choose another username.`);
+  }
+
+  const salt = generateSalt();
+  const passwordHash = await hashSecret(input.password, salt);
+
+  const { data, error } = await sb
+    .from('profiles')
+    .insert({
+      username: check.normalized,
+      display_name: input.displayName.trim() || check.normalized,
+      password_salt: salt,
+      password_hash: passwordHash,
+      last_seen_at: new Date().toISOString(),
+    })
+    .select('username, display_name, bio, last_seen_at, created_at')
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || 'Could not create account.');
+  }
+  return data as UserProfile;
+}
+
+export async function signInAccount(
+  sb: SupabaseClient,
+  input: { username: string; password: string },
+): Promise<UserProfile> {
+  const check = validateUsername(input.username);
+  if (!check.valid) throw new Error(check.error);
+
+  const { data, error } = await sb
+    .from('profiles')
+    .select('*')
+    .eq('username', check.normalized)
+    .maybeSingle();
+
+  if (error) throw new Error(error.message);
+  if (!data) {
+    throw new Error(`Account @${check.normalized} was not found.`);
+  }
+
+  const candidateHash = await hashSecret(
+    input.password,
+    data.password_salt as string,
+  );
+  if (candidateHash !== data.password_hash) {
+    throw new Error('Incorrect password for this username.');
+  }
+
+  await sb
+    .from('profiles')
+    .update({ last_seen_at: new Date().toISOString() })
+    .eq('username', check.normalized);
+
+  return {
+    username: data.username as string,
+    display_name: data.display_name as string,
+    bio: (data.bio as string) || '',
+    last_seen_at: new Date().toISOString(),
+    created_at: data.created_at as string,
+  };
+}
+
+export async function fetchProfile(
+  sb: SupabaseClient,
+  username: string,
+): Promise<UserProfile | null> {
+  const { data } = await sb
+    .from('profiles')
+    .select('username, display_name, bio, last_seen_at, created_at')
+    .eq('username', username)
+    .maybeSingle();
+  return (data as UserProfile | null) ?? null;
+}
+
+export async function updateMyProfile(
+  sb: SupabaseClient,
+  username: string,
+  patch: { display_name?: string; bio?: string },
+): Promise<void> {
+  const { error } = await sb
+    .from('profiles')
+    .update({ ...patch, last_seen_at: new Date().toISOString() })
+    .eq('username', username);
+  if (error) throw new Error(error.message);
+}
+
+export async function touchPresence(
+  sb: SupabaseClient,
+  username: string,
+): Promise<void> {
+  await sb
+    .from('profiles')
+    .update({ last_seen_at: new Date().toISOString() })
+    .eq('username', username);
+}
+
+export async function fetchAllProfiles(
+  sb: SupabaseClient,
+  myUsername: string,
+): Promise<UserProfile[]> {
+  const { data, error } = await sb
+    .from('profiles')
+    .select('username, display_name, bio, last_seen_at, created_at')
+    .neq('username', myUsername)
+    .order('last_seen_at', { ascending: false })
+    .limit(100);
+  if (error) throw new Error(error.message);
+  return (data as UserProfile[]) ?? [];
+}
+
+export async function fetchMessagesForUser(
+  sb: SupabaseClient,
+  myUsername: string,
+): Promise<ChatMessage[]> {
+  const { data, error } = await sb
+    .from('messages')
+    .select('*')
+    .or(`sender_username.eq.${myUsername},receiver_username.eq.${myUsername}`)
+    .order('created_at', { ascending: true })
+    .limit(500);
+  if (error) throw new Error(error.message);
+  return (data as ChatMessage[]) ?? [];
+}
+
+export async function sendMessage(
+  sb: SupabaseClient,
+  input: {
+    sender: string;
+    receiver: string;
+    kind: MessageKind;
+    body?: string;
+    mediaUrl?: string;
+  },
+): Promise<ChatMessage> {
+  const { data, error } = await sb
+    .from('messages')
+    .insert({
+      sender_username: input.sender,
+      receiver_username: input.receiver,
+      kind: input.kind,
+      body: input.body ?? '',
+      media_url: input.mediaUrl ?? '',
+    })
+    .select('*')
+    .single();
+  if (error || !data) {
+    throw new Error(error?.message || 'Failed to send message.');
+  }
+  return data as ChatMessage;
+}
+
+export async function markConversationRead(
+  sb: SupabaseClient,
+  myUsername: string,
+  peerUsername: string,
+): Promise<void> {
+  await sb
+    .from('messages')
+    .update({ read_at: new Date().toISOString() })
+    .eq('sender_username', peerUsername)
+    .eq('receiver_username', myUsername)
+    .is('read_at', null);
+}
+
+export async function uploadMediaFile(
+  sb: SupabaseClient,
+  folder: 'chat' | 'status',
+  username: string,
+  file: File,
+): Promise<{ url: string; kind: 'image' | 'video' }> {
+  if (file.size > MAX_MEDIA_BYTES) {
+    throw new Error('File must be smaller than 25 MB.');
+  }
+  const isVideo = file.type.startsWith('video/');
+  const isImage = file.type.startsWith('image/');
+  if (!isVideo && !isImage) {
+    throw new Error('Only image or video files are supported.');
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() || (isVideo ? 'mp4' : 'jpg');
+  const filePath = `${folder}/${username}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+
+  const { error } = await sb.storage
+    .from(MEDIA_BUCKET)
+    .upload(filePath, file, { contentType: file.type, upsert: false });
+
+  if (error) {
+    throw new Error(`Media upload failed: ${error.message}`);
+  }
+
+  const { data } = sb.storage.from(MEDIA_BUCKET).getPublicUrl(filePath);
+  return {
+    url: data.publicUrl,
+    kind: isVideo ? 'video' : 'image',
+  };
+}
+
+export async function fetchActiveStatuses(
+  sb: SupabaseClient,
+): Promise<StatusPost[]> {
+  const nowIso = new Date().toISOString();
+  const { data, error } = await sb
+    .from('statuses')
+    .select('*')
+    .gt('expires_at', nowIso)
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (error) throw new Error(error.message);
+  return ((data as StatusPost[]) ?? []).map((s) => ({
+    ...s,
+    viewers: Array.isArray(s.viewers) ? s.viewers : [],
+  }));
+}
+
+export async function postStatus(
+  sb: SupabaseClient,
+  input: {
+    username: string;
+    displayName: string;
+    kind: MessageKind;
+    textContent?: string;
+    bgColor?: string;
+    mediaUrl?: string;
+    caption?: string;
+  },
+): Promise<StatusPost> {
+  const { data, error } = await sb
+    .from('statuses')
+    .insert({
+      username: input.username,
+      display_name: input.displayName,
+      kind: input.kind,
+      text_content: input.textContent ?? '',
+      bg_color: input.bgColor ?? '#065f46',
+      media_url: input.mediaUrl ?? '',
+      caption: input.caption ?? '',
+      viewers: [],
+    })
+    .select('*')
+    .single();
+  if (error || !data) {
+    throw new Error(error?.message || 'Could not post status.');
+  }
+  return data as StatusPost;
+}
+
+export async function markStatusViewed(
+  sb: SupabaseClient,
+  status: StatusPost,
+  viewerUsername: string,
+): Promise<void> {
+  if (status.username === viewerUsername) return;
+  if (status.viewers.includes(viewerUsername)) return;
+  const updated = [...status.viewers, viewerUsername];
+  await sb
+    .from('statuses')
+    .update({ viewers: updated })
+    .eq('id', status.id);
+}
+
+export async function deleteStatus(
+  sb: SupabaseClient,
+  id: string,
+): Promise<void> {
+  await sb.from('statuses').delete().eq('id', id);
+}
+
+export async function fetchCallLogs(
+  sb: SupabaseClient,
+  myUsername: string,
+): Promise<CallLogEntry[]> {
+  const { data, error } = await sb
+    .from('call_logs')
+    .select('*')
+    .or(`caller_username.eq.${myUsername},callee_username.eq.${myUsername}`)
+    .order('created_at', { ascending: false })
+    .limit(50);
+  if (error) throw new Error(error.message);
+  return (data as CallLogEntry[]) ?? [];
+}
+
+export async function saveCallLog(
+  sb: SupabaseClient,
+  input: {
+    caller: string;
+    callee: string;
+    callType: CallType;
+    status: CallLogEntry['status'];
+    durationSeconds: number;
+  },
+): Promise<void> {
+  await sb.from('call_logs').insert({
+    caller_username: input.caller,
+    callee_username: input.callee,
+    call_type: input.callType,
+    status: input.status,
+    duration_seconds: Math.max(0, Math.round(input.durationSeconds)),
+  });
+}

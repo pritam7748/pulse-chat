@@ -59,6 +59,10 @@ create table if not exists public.call_logs (
 );
 
 -- Enable RLS with open anon policies for client app
+grant usage on schema public to anon, authenticated;
+grant all on table public.profiles, public.messages, public.statuses, public.call_logs to anon, authenticated;
+grant all on all sequences in schema public to anon, authenticated;
+
 alter table public.profiles enable row level security;
 alter table public.messages enable row level security;
 alter table public.statuses enable row level security;

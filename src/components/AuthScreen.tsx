@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { AtSign, Lock, Settings2, User } from 'lucide-react';
+import { AtSign, Lock, Phone, Settings2, User } from 'lucide-react';
+import { hasConfiguredAppConfig } from '../config';
 
 interface AuthScreenProps {
   loading: boolean;
@@ -8,9 +9,10 @@ interface AuthScreenProps {
     username: string;
     password: string;
     displayName: string;
+    phone: string;
   }) => void;
   onSignIn: (input: { username: string; password: string }) => void;
-  onOpenServerConfig: () => void;
+  onOpenServerConfig?: () => void;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
@@ -23,13 +25,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [mode, setMode] = useState<'register' | 'login'>('register');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [phone, setPhone] = useState('+91');
   const [password, setPassword] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (loading) return;
     if (mode === 'register') {
-      onRegister({ username, password, displayName });
+      onRegister({ username, password, displayName, phone });
     } else {
       onSignIn({ username, password });
     }
@@ -52,14 +55,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onOpenServerConfig}
-            className="p-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200"
-            aria-label="Server settings"
-          >
-            <Settings2 className="w-4 h-4" />
-          </button>
+          {!hasConfiguredAppConfig() && onOpenServerConfig && (
+            <button
+              type="button"
+              onClick={onOpenServerConfig}
+              className="p-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200"
+              aria-label="Server settings"
+            >
+              <Settings2 className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-2 bg-white/10 p-1 rounded-2xl">
@@ -121,22 +126,41 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </div>
 
           {mode === 'register' && (
-            <div>
-              <label className="block text-xs font-semibold text-emerald-200 mb-1">
-                Display Name *
-              </label>
-              <div className="relative">
-                <User className="w-4 h-4 text-emerald-300 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  required
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Pritam"
-                  className="w-full pl-10 pr-3 py-3 rounded-xl bg-slate-950/60 border border-white/20 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                />
+            <>
+              <div>
+                <label className="block text-xs font-semibold text-emerald-200 mb-1">
+                  Display Name *
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-emerald-300 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Pritam Sarkar"
+                    className="w-full pl-10 pr-3 py-3 rounded-xl bg-slate-950/60 border border-white/20 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  />
+                </div>
               </div>
-            </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-emerald-200 mb-1">
+                  Phone Number (For Free Reverse Verification) *
+                </label>
+                <div className="relative">
+                  <Phone className="w-4 h-4 text-emerald-300 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="tel"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+919876543210"
+                    className="w-full pl-10 pr-3 py-3 rounded-xl bg-slate-950/60 border border-white/20 text-sm text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  />
+                </div>
+              </div>
+            </>
           )}
 
           <div>
@@ -165,14 +189,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             {loading
               ? 'Please wait...'
               : mode === 'register'
-                ? 'Create Account & Start Chatting'
+                ? 'Create Account & Verify Phone'
                 : 'Sign In'}
           </button>
         </form>
       </div>
 
       <p className="text-center text-[11px] text-slate-400 mt-6">
-        English UI · Free WebRTC Calls · 24h Status · Media Sharing
+        English UI · ₹0 Reverse Verification · Free WebRTC Calls
       </p>
     </div>
   );

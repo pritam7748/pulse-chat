@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { APP_CONFIG, hasConfiguredAppConfig } from '../config';
 import type { ServerConfig } from '../types';
 import { decodeServerInviteCode } from '../utils/username';
 
@@ -9,7 +10,25 @@ let cachedClient: SupabaseClient | null = null;
 let cachedKey = '';
 
 export function loadServerConfig(): ServerConfig | null {
-  // 1. Check invite config in URL (?cfg=... or #cfg=...)
+  // 1. Build-time GitHub Variables / .env
+  const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+  if (envUrl && envKey) {
+    return {
+      supabaseUrl: envUrl,
+      supabaseAnonKey: envKey,
+    };
+  }
+
+  // 2. Hardcoded coding file config (src/config.ts)
+  if (hasConfiguredAppConfig()) {
+    return {
+      supabaseUrl: APP_CONFIG.supabaseUrl,
+      supabaseAnonKey: APP_CONFIG.supabaseAnonKey,
+    };
+  }
+
+  // 3. Invite config in URL (?cfg=...)
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     const cfgParam = params.get('cfg');
@@ -28,7 +47,7 @@ export function loadServerConfig(): ServerConfig | null {
     }
   }
 
-  // 2. Check saved localStorage config
+  // 4. Saved localStorage config
   try {
     const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
     if (raw) {
@@ -45,16 +64,6 @@ export function loadServerConfig(): ServerConfig | null {
     }
   } catch {
     // ignore
-  }
-
-  // 3. Fallback to build-time GitHub Secrets env vars
-  const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-  if (envUrl && envKey) {
-    return {
-      supabaseUrl: envUrl,
-      supabaseAnonKey: envKey,
-    };
   }
 
   return null;

@@ -5,6 +5,7 @@ import {
   Phone,
   Settings,
 } from 'lucide-react';
+import { APP_CONFIG } from './config';
 import { AuthScreen } from './components/AuthScreen';
 import { CallOverlay } from './components/CallOverlay';
 import { CallsTab } from './components/CallsTab';
@@ -13,7 +14,9 @@ import { ChatsTab } from './components/ChatsTab';
 import { ServerSetupScreen } from './components/ServerSetupScreen';
 import { SettingsTab } from './components/SettingsTab';
 import { StatusTab } from './components/StatusTab';
+import { VerifyPhoneScreen } from './components/VerifyPhoneScreen';
 import {
+  approvePhoneVerification,
   deleteStatus,
   fetchActiveStatuses,
   fetchAllProfiles,
@@ -185,6 +188,9 @@ export function App() {
         { event: '*', schema: 'public', table: 'profiles' },
         () => {
           void fetchAllProfiles(sb, myProfile.username).then(setProfiles);
+          void fetchProfile(sb, myProfile.username).then((p) => {
+            if (p) setMyProfile(p);
+          });
         },
       )
       .on(
@@ -617,6 +623,28 @@ export function App() {
     );
   }
 
+  // Screen 3: Reverse Phone Verification Gate (₹0 WhatsApp / SMS)
+  if (
+    APP_CONFIG.requirePhoneVerification &&
+    !myProfile.phone_verified &&
+    myProfile.username !== APP_CONFIG.adminUsername.trim().toLowerCase()
+  ) {
+    return (
+      <VerifyPhoneScreen
+        profile={myProfile}
+        onCheckStatus={async () => {
+          const fresh = await fetchProfile(sb, myProfile.username);
+          if (fresh) setMyProfile(fresh);
+        }}
+        onSignOut={() => {
+          clearCurrentUsername();
+          setMyProfile(null);
+          setActivePeer(null);
+        }}
+      />
+    );
+  }
+
   const activeConversationMessages = activePeer
     ? messages.filter(
         (m) =>
@@ -716,6 +744,15 @@ export function App() {
           <SettingsTab
             profile={myProfile}
             serverConfig={serverConfig}
+            pendingVerifications={profiles.filter((p) => !p.phone_verified)}
+            onApproveVerification={async (username) => {
+              await approvePhoneVerification(sb, username);
+              setProfiles((prev) =>
+                prev.map((p) =>
+                  p.username === username ? { ...p, phone_verified: true } : p,
+                ),
+              );
+            }}
             onSaveProfile={async (patch) => {
               await updateMyProfile(sb, myProfile.username, patch);
               setMyProfile((prev) => (prev ? { ...prev, ...patch } : prev));

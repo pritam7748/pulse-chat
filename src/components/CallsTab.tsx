@@ -53,6 +53,9 @@ export const CallsTab: React.FC<CallsTabProps> = ({
             ) ?? {
               username: peerUsername,
               display_name: peerUsername,
+              phone: '',
+              phone_verified: false,
+              verification_code: '',
               bio: '',
               last_seen_at: '',
               created_at: '',

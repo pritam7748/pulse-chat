@@ -7,12 +7,19 @@ create extension if not exists pgcrypto;
 create table if not exists public.profiles (
   username text primary key check (username ~ '^[a-z0-9_]{3,20}$'),
   display_name text not null,
+  phone text not null default '',
+  phone_verified boolean not null default false,
+  verification_code text not null default '',
   bio text not null default 'Hey there! I am using PulseChat.',
   password_hash text not null,
   password_salt text not null,
   last_seen_at timestamptz not null default now(),
   created_at timestamptz not null default now()
 );
+
+alter table public.profiles add column if not exists phone text not null default '';
+alter table public.profiles add column if not exists phone_verified boolean not null default false;
+alter table public.profiles add column if not exists verification_code text not null default '';
 
 -- 2. Live 1-to-1 chat messages (text, image, video)
 create table if not exists public.messages (

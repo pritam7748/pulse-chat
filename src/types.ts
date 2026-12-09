@@ -9,6 +9,9 @@ export interface ServerConfig {
 export interface UserProfile {
   username: string;
   display_name: string;
+  phone: string;
+  phone_verified: boolean;
+  verification_code: string;
   bio: string;
   last_seen_at: string;
   created_at: string;

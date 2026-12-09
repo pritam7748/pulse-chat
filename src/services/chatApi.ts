@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { APP_CONFIG } from '../config';
 import type {
   CallLogEntry,
   CallType,
@@ -16,14 +17,31 @@ import {
 const MEDIA_BUCKET = 'pulse-media';
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB
 
+const PROFILE_PUBLIC_COLS =
+  'username, display_name, phone, phone_verified, verification_code, bio, last_seen_at, created_at';
+
+function generateVerificationCode(): string {
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `PULSE-${num}`;
+}
+
 export async function registerAccount(
   sb: SupabaseClient,
-  input: { username: string; password: string; displayName: string },
+  input: {
+    username: string;
+    password: string;
+    displayName: string;
+    phone: string;
+  },
 ): Promise<UserProfile> {
   const check = validateUsername(input.username);
   if (!check.valid) throw new Error(check.error);
   if (input.password.length < 4) {
     throw new Error('Password must be at least 4 characters.');
+  }
+  const cleanPhone = input.phone.trim();
+  if (cleanPhone.replace(/\D/g, '').length < 8) {
+    throw new Error('Please enter a valid phone number.');
   }
 
   const { data: existing } = await sb
@@ -33,22 +51,29 @@ export async function registerAccount(
     .maybeSingle();
 
   if (existing) {
-    throw new Error(`@${check.normalized} is already taken. Try signing in or choose another username.`);
+    throw new Error(
+      `@${check.normalized} is already taken. Try signing in or choose another username.`,
+    );
   }
 
   const salt = generateSalt();
   const passwordHash = await hashSecret(input.password, salt);
+  const isAdmin =
+    check.normalized === APP_CONFIG.adminUsername.trim().toLowerCase();
 
   const { data, error } = await sb
     .from('profiles')
     .insert({
       username: check.normalized,
       display_name: input.displayName.trim() || check.normalized,
+      phone: cleanPhone,
+      phone_verified: isAdmin || !APP_CONFIG.requirePhoneVerification,
+      verification_code: generateVerificationCode(),
       password_salt: salt,
       password_hash: passwordHash,
       last_seen_at: new Date().toISOString(),
     })
-    .select('username, display_name, bio, last_seen_at, created_at')
+    .select(PROFILE_PUBLIC_COLS)
     .single();
 
   if (error || !data) {
@@ -91,10 +116,24 @@ export async function signInAccount(
   return {
     username: data.username as string,
     display_name: data.display_name as string,
+    phone: (data.phone as string) || '',
+    phone_verified: Boolean(data.phone_verified),
+    verification_code: (data.verification_code as string) || '',
     bio: (data.bio as string) || '',
     last_seen_at: new Date().toISOString(),
     created_at: data.created_at as string,
   };
+}
+
+export async function approvePhoneVerification(
+  sb: SupabaseClient,
+  targetUsername: string,
+): Promise<void> {
+  const { error } = await sb
+    .from('profiles')
+    .update({ phone_verified: true })
+    .eq('username', targetUsername);
+  if (error) throw new Error(error.message);
 }
 
 export async function fetchProfile(
@@ -103,7 +142,7 @@ export async function fetchProfile(
 ): Promise<UserProfile | null> {
   const { data } = await sb
     .from('profiles')
-    .select('username, display_name, bio, last_seen_at, created_at')
+    .select(PROFILE_PUBLIC_COLS)
     .eq('username', username)
     .maybeSingle();
   return (data as UserProfile | null) ?? null;
@@ -112,7 +151,7 @@ export async function fetchProfile(
 export async function updateMyProfile(
   sb: SupabaseClient,
   username: string,
-  patch: { display_name?: string; bio?: string },
+  patch: { display_name?: string; bio?: string; phone?: string },
 ): Promise<void> {
   const { error } = await sb
     .from('profiles')
@@ -137,7 +176,7 @@ export async function fetchAllProfiles(
 ): Promise<UserProfile[]> {
   const { data, error } = await sb
     .from('profiles')
-    .select('username, display_name, bio, last_seen_at, created_at')
+    .select(PROFILE_PUBLIC_COLS)
     .neq('username', myUsername)
     .order('last_seen_at', { ascending: false })
     .limit(100);
@@ -214,7 +253,8 @@ export async function uploadMediaFile(
     throw new Error('Only image or video files are supported.');
   }
 
-  const ext = file.name.split('.').pop()?.toLowerCase() || (isVideo ? 'mp4' : 'jpg');
+  const ext =
+    file.name.split('.').pop()?.toLowerCase() || (isVideo ? 'mp4' : 'jpg');
   const filePath = `${folder}/${username}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
 
   const { error } = await sb.storage
@@ -289,10 +329,7 @@ export async function markStatusViewed(
   if (status.username === viewerUsername) return;
   if (status.viewers.includes(viewerUsername)) return;
   const updated = [...status.viewers, viewerUsername];
-  await sb
-    .from('statuses')
-    .update({ viewers: updated })
-    .eq('id', status.id);
+  await sb.from('statuses').update({ viewers: updated }).eq('id', status.id);
 }
 
 export async function deleteStatus(

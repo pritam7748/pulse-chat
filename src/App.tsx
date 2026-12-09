@@ -5,7 +5,7 @@ import {
   Phone,
   Settings,
 } from 'lucide-react';
-import { APP_CONFIG } from './config';
+import { APP_CONFIG, isAdminUsername } from './config';
 import { AuthScreen } from './components/AuthScreen';
 import { CallOverlay } from './components/CallOverlay';
 import { CallsTab } from './components/CallsTab';
@@ -627,7 +627,7 @@ export function App() {
   if (
     APP_CONFIG.requirePhoneVerification &&
     !myProfile.phone_verified &&
-    myProfile.username !== APP_CONFIG.adminUsername.trim().toLowerCase()
+    !isAdminUsername(myProfile.username)
   ) {
     return (
       <VerifyPhoneScreen

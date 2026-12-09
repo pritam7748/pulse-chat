@@ -6,13 +6,18 @@
 export const APP_CONFIG = {
   supabaseUrl: 'https://kecuyxhxivfaktsclgik.supabase.co',
   supabaseAnonKey: 'PASTE_YOUR_SUPABASE_ANON_OR_PUBLISHABLE_KEY',
-  /** Owner WhatsApp/SMS number with country code (digits only, e.g. 919876543210) */
-  verifierPhoneNumber: '919876543210',
-  /** Admin @username who can approve incoming WhatsApp/SMS reverse verifications */
-  adminUsername: 'mr_pritam',
+  /** Owner WhatsApp/SMS number with country code (digits only) */
+  verifierPhoneNumber: '919123090822',
+  /** Admin @usernames allowed to approve reverse phone verifications */
+  adminUsernames: ['its_pritam', 'mr_pritam'] as readonly string[],
   /** Require reverse WhatsApp/SMS phone verification before chatting */
   requirePhoneVerification: true,
 } as const;
+
+export function isAdminUsername(username: string): boolean {
+  const clean = username.trim().replace(/^@+/, '').toLowerCase();
+  return APP_CONFIG.adminUsernames.includes(clean);
+}
 
 export function hasConfiguredAppConfig(): boolean {
   return (

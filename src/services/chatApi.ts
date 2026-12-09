@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { APP_CONFIG } from '../config';
+import { APP_CONFIG, isAdminUsername } from '../config';
 import type {
   CallLogEntry,
   CallType,
@@ -58,8 +58,7 @@ export async function registerAccount(
 
   const salt = generateSalt();
   const passwordHash = await hashSecret(input.password, salt);
-  const isAdmin =
-    check.normalized === APP_CONFIG.adminUsername.trim().toLowerCase();
+  const isAdmin = isAdminUsername(check.normalized);
 
   const { data, error } = await sb
     .from('profiles')

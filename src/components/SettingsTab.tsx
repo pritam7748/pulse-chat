@@ -9,7 +9,7 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react';
-import { APP_CONFIG, hasConfiguredAppConfig } from '../config';
+import { hasConfiguredAppConfig, isAdminUsername } from '../config';
 import type { ServerConfig, UserProfile } from '../types';
 import { encodeServerInviteCode } from '../utils/username';
 
@@ -60,8 +60,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   const inviteCode = encodeServerInviteCode(serverConfig);
   const inviteLink = `https://pritam7748.github.io/pulse-chat/?cfg=${encodeURIComponent(inviteCode)}`;
-  const isAdmin =
-    profile.username === APP_CONFIG.adminUsername.trim().toLowerCase();
+  const isAdmin = isAdminUsername(profile.username);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();

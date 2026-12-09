@@ -170,6 +170,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <span>Share Invite</span>
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={async () => {
+            await navigator.clipboard.writeText(inviteCode);
+            setCopiedInvite(true);
+            setTimeout(() => setCopiedInvite(false), 2000);
+          }}
+          className="w-full py-2 px-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5"
+        >
+          <Copy className="w-3.5 h-3.5" />
+          <span>Copy Short Invite Code (for Android APK)</span>
+        </button>
       </section>
 
       {/* Optional Free TURN Server for Strict 4G Networks */}

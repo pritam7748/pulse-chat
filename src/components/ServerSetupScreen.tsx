@@ -101,13 +101,7 @@ export const ServerSetupScreen: React.FC<ServerSetupScreenProps> = ({
 
   const handleApplyInvite = () => {
     setError(null);
-    const trimmed = inviteCode.trim();
-    let code = trimmed;
-    if (trimmed.includes('cfg=')) {
-      const idx = trimmed.indexOf('cfg=');
-      code = trimmed.slice(idx + 4);
-    }
-    const decoded = decodeServerInviteCode(code);
+    const decoded = decodeServerInviteCode(inviteCode);
     if (!decoded) {
       setError('Invalid invite link or code.');
       return;

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { APP_CONFIG, isAdminUsername } from '../config';
+import { isAdminUsername } from '../config';
 import type {
   CallLogEntry,
   CallType,
@@ -11,6 +11,7 @@ import type {
 import {
   generateSalt,
   hashSecret,
+  normalizeUsername,
   validateUsername,
 } from '../utils/username';
 
@@ -66,7 +67,7 @@ export async function registerAccount(
       username: check.normalized,
       display_name: input.displayName.trim() || check.normalized,
       phone: cleanPhone,
-      phone_verified: isAdmin || !APP_CONFIG.requirePhoneVerification,
+      phone_verified: isAdmin,
       verification_code: generateVerificationCode(),
       password_salt: salt,
       password_hash: passwordHash,
@@ -135,6 +136,17 @@ export async function approvePhoneVerification(
   if (error) throw new Error(error.message);
 }
 
+export async function rejectUserRegistration(
+  sb: SupabaseClient,
+  targetUsername: string,
+): Promise<void> {
+  const { error } = await sb
+    .from('profiles')
+    .delete()
+    .eq('username', targetUsername);
+  if (error) throw new Error(error.message);
+}
+
 export async function fetchProfile(
   sb: SupabaseClient,
   username: string,
@@ -143,6 +155,22 @@ export async function fetchProfile(
     .from('profiles')
     .select(PROFILE_PUBLIC_COLS)
     .eq('username', username)
+    .maybeSingle();
+  return (data as UserProfile | null) ?? null;
+}
+
+export async function findExactUserForChat(
+  sb: SupabaseClient,
+  rawUsername: string,
+  myUsername: string,
+): Promise<UserProfile | null> {
+  const clean = normalizeUsername(rawUsername);
+  if (!clean || clean === myUsername) return null;
+  const { data } = await sb
+    .from('profiles')
+    .select(PROFILE_PUBLIC_COLS)
+    .eq('username', clean)
+    .eq('phone_verified', true)
     .maybeSingle();
   return (data as UserProfile | null) ?? null;
 }
@@ -179,6 +207,36 @@ export async function fetchAllProfiles(
     .neq('username', myUsername)
     .order('last_seen_at', { ascending: false })
     .limit(100);
+  if (error) throw new Error(error.message);
+  return (data as UserProfile[]) ?? [];
+}
+
+export async function fetchChatContactsProfiles(
+  sb: SupabaseClient,
+  myUsername: string,
+  messages: ChatMessage[],
+  callLogs: CallLogEntry[],
+): Promise<UserProfile[]> {
+  const names = new Set<string>();
+  for (const m of messages) {
+    const peer =
+      m.sender_username === myUsername
+        ? m.receiver_username
+        : m.sender_username;
+    if (peer && peer !== myUsername) names.add(peer);
+  }
+  for (const c of callLogs) {
+    const peer =
+      c.caller_username === myUsername
+        ? c.callee_username
+        : c.caller_username;
+    if (peer && peer !== myUsername) names.add(peer);
+  }
+  if (names.size === 0) return [];
+  const { data, error } = await sb
+    .from('profiles')
+    .select(PROFILE_PUBLIC_COLS)
+    .in('username', Array.from(names));
   if (error) throw new Error(error.message);
   return (data as UserProfile[]) ?? [];
 }
@@ -222,6 +280,34 @@ export async function sendMessage(
     throw new Error(error?.message || 'Failed to send message.');
   }
   return data as ChatMessage;
+}
+
+export async function deleteMessageForEveryone(
+  sb: SupabaseClient,
+  messageId: string,
+): Promise<void> {
+  const { error } = await sb
+    .from('messages')
+    .update({
+      deleted_for_everyone: true,
+      kind: 'text',
+      body: '',
+      media_url: '',
+    })
+    .eq('id', messageId);
+
+  if (error) {
+    // Fallback if schema column wasn't migrated yet
+    const { error: fallbackErr } = await sb
+      .from('messages')
+      .update({
+        kind: 'text',
+        body: '🚫 This message was deleted',
+        media_url: '',
+      })
+      .eq('id', messageId);
+    if (fallbackErr) throw new Error(fallbackErr.message);
+  }
 }
 
 export async function markConversationRead(
@@ -350,6 +436,40 @@ export async function fetchCallLogs(
     .limit(50);
   if (error) throw new Error(error.message);
   return (data as CallLogEntry[]) ?? [];
+}
+
+export async function createRingingCallLog(
+  sb: SupabaseClient,
+  input: { caller: string; callee: string; callType: CallType },
+): Promise<string | null> {
+  const { data } = await sb
+    .from('call_logs')
+    .insert({
+      caller_username: input.caller,
+      callee_username: input.callee,
+      call_type: input.callType,
+      status: 'ringing',
+      duration_seconds: 0,
+    })
+    .select('id')
+    .single();
+  return (data?.id as string) ?? null;
+}
+
+export async function updateCallLogStatus(
+  sb: SupabaseClient,
+  logId: string | null,
+  status: CallLogEntry['status'],
+  durationSeconds = 0,
+): Promise<void> {
+  if (!logId) return;
+  await sb
+    .from('call_logs')
+    .update({
+      status,
+      duration_seconds: Math.max(0, Math.round(durationSeconds)),
+    })
+    .eq('id', logId);
 }
 
 export async function saveCallLog(

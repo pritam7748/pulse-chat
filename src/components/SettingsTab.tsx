@@ -18,6 +18,7 @@ interface SettingsTabProps {
   serverConfig: ServerConfig;
   pendingVerifications: UserProfile[];
   onApproveVerification: (username: string) => Promise<void>;
+  onRejectVerification: (username: string) => Promise<void>;
   onSaveProfile: (patch: {
     display_name: string;
     bio: string;
@@ -37,6 +38,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   serverConfig,
   pendingVerifications,
   onApproveVerification,
+  onRejectVerification,
   onSaveProfile,
   onSaveTurn,
   onOpenServerConfig,
@@ -114,21 +116,38 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       </span>
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={approvingUser === u.username}
-                    onClick={async () => {
-                      setApprovingUser(u.username);
-                      try {
-                        await onApproveVerification(u.username);
-                      } finally {
-                        setApprovingUser(null);
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0 disabled:opacity-50"
-                  >
-                    {approvingUser === u.username ? '...' : 'Verify ✓'}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={approvingUser === u.username}
+                      onClick={async () => {
+                        setApprovingUser(u.username);
+                        try {
+                          await onApproveVerification(u.username);
+                        } finally {
+                          setApprovingUser(null);
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      {approvingUser === u.username ? '...' : 'Verify ✓'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={approvingUser === u.username}
+                      onClick={async () => {
+                        setApprovingUser(u.username);
+                        try {
+                          await onRejectVerification(u.username);
+                        } finally {
+                          setApprovingUser(null);
+                        }
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold disabled:opacity-50"
+                    >
+                      Reject ✕
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

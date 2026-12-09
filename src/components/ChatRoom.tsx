@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Ban,
   Check,
   CheckCheck,
   ImagePlus,
   Loader2,
   Phone,
   Send,
+  Trash2,
   Video,
   X,
 } from 'lucide-react';
@@ -24,6 +26,7 @@ interface ChatRoomProps {
   onBack: () => void;
   onSendText: (text: string) => Promise<void>;
   onSendMedia: (file: File, caption: string) => Promise<void>;
+  onDeleteForEveryone: (messageId: string) => Promise<void>;
   onStartCall: (peer: UserProfile, callType: CallType) => void;
 }
 
@@ -34,12 +37,15 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
   onBack,
   onSendText,
   onSendMedia,
+  onDeleteForEveryone,
   onStartCall,
 }) => {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [pendingMedia, setPendingMedia] = useState<{
     file: File;
     previewUrl: string;
@@ -89,7 +95,7 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 bg-[#efeae2] flex flex-col">
-      {/* WhatsApp-style Chat Header */}
+      {/* Header */}
       <header className="bg-emerald-900 text-white px-3 py-2.5 safe-top shadow-sm flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <button
@@ -107,7 +113,9 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
             <p className="text-sm font-bold truncate">{peer.display_name}</p>
             <p className="text-[11px] text-emerald-200 truncate">
               @{peer.username} ·{' '}
-              {online ? 'Online' : `Last seen ${formatRelativeTime(peer.last_seen_at)}`}
+              {online
+                ? 'Online'
+                : `Last seen ${formatRelativeTime(peer.last_seen_at)}`}
             </p>
           </div>
         </div>
@@ -141,50 +149,75 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
         ) : (
           messages.map((m) => {
             const mine = m.sender_username === myUsername;
+            const isDeleted =
+              Boolean(m.deleted_for_everyone) ||
+              m.body === '🚫 This message was deleted';
+
             return (
               <div
                 key={m.id}
                 className={`flex ${mine ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[82%] rounded-2xl px-3 py-2 shadow-xs space-y-1.5 ${
+                  className={`group relative max-w-[82%] rounded-2xl px-3 py-2 shadow-xs space-y-1.5 ${
                     mine
                       ? 'bg-[#d9fdd3] text-slate-900 rounded-tr-xs'
                       : 'bg-white text-slate-900 rounded-tl-xs'
                   }`}
                 >
-                  {m.kind === 'image' && m.media_url && (
-                    <button
-                      type="button"
-                      onClick={() => setPreviewImage(m.media_url)}
-                      className="block overflow-hidden rounded-xl"
-                    >
-                      <img
-                        src={m.media_url}
-                        alt={m.body || 'Shared photo'}
-                        className="max-h-64 w-auto rounded-xl object-cover"
-                      />
-                    </button>
-                  )}
-
-                  {m.kind === 'video' && m.media_url && (
-                    <video
-                      src={m.media_url}
-                      controls
-                      playsInline
-                      className="max-h-64 w-full rounded-xl bg-black"
-                    />
-                  )}
-
-                  {m.body && (
-                    <p className="text-sm whitespace-pre-wrap break-words leading-snug">
-                      {m.body}
+                  {isDeleted ? (
+                    <p className="text-xs italic text-slate-500 flex items-center gap-1.5 py-0.5">
+                      <Ban className="w-3.5 h-3.5 shrink-0" />
+                      <span>This message was deleted</span>
                     </p>
+                  ) : (
+                    <>
+                      {m.kind === 'image' && m.media_url && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewImage(m.media_url)}
+                          className="block overflow-hidden rounded-xl"
+                        >
+                          <img
+                            src={m.media_url}
+                            alt={m.body || 'Shared photo'}
+                            className="max-h-64 w-auto rounded-xl object-cover"
+                          />
+                        </button>
+                      )}
+
+                      {m.kind === 'video' && m.media_url && (
+                        <video
+                          src={m.media_url}
+                          controls
+                          playsInline
+                          className="max-h-64 w-full rounded-xl bg-black"
+                        />
+                      )}
+
+                      {m.body && (
+                        <p className="text-sm whitespace-pre-wrap break-words leading-snug">
+                          {m.body}
+                        </p>
+                      )}
+                    </>
                   )}
 
-                  <div className="flex items-center justify-end gap-1 text-[10px] text-slate-500">
+                  <div className="flex items-center justify-end gap-1.5 text-[10px] text-slate-500">
+                    {mine && !isDeleted && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(m.id)}
+                        className="p-0.5 rounded hover:bg-black/10 text-slate-500 hover:text-rose-600"
+                        aria-label="Delete message"
+                        title="Delete for everyone"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
                     <span>{formatTimeShort(m.created_at)}</span>
                     {mine &&
+                      !isDeleted &&
                       (m.read_at ? (
                         <CheckCheck className="w-3.5 h-3.5 text-sky-600" />
                       ) : (
@@ -288,6 +321,52 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
           )}
         </button>
       </form>
+
+      {/* Confirm Delete for Everyone Modal */}
+      {confirmDeleteId && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-xs rounded-3xl p-5 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-900">
+              Delete for Everyone?
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              This message will be permanently removed for both you and{' '}
+              <strong>@{peer.username}</strong>.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDeleteId(null)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  try {
+                    await onDeleteForEveryone(confirmDeleteId);
+                    setConfirmDeleteId(null);
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : 'Delete failed.',
+                    );
+                    setConfirmDeleteId(null);
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold"
+              >
+                {deleting ? 'Deleting...' : 'Delete for All'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Fullscreen Image Lightbox */}
       {previewImage && (

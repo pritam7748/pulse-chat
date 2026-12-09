@@ -26,6 +26,7 @@ export interface ChatMessage {
   kind: MessageKind;
   body: string;
   media_url: string;
+  deleted_for_everyone?: boolean;
   read_at: string | null;
   created_at: string;
 }

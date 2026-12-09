@@ -11,6 +11,7 @@ export interface CallSignalPayload {
     | 'answer'
     | 'ice';
   callId: string;
+  callLogId?: string | null;
   from: string;
   fromDisplayName: string;
   to: string;
@@ -19,11 +20,22 @@ export interface CallSignalPayload {
   candidate?: RTCIceCandidateInit;
 }
 
+const outboundChannels = new Map<string, RealtimeChannel>();
+const outboundReady = new Map<string, Promise<void>>();
+
 export function getIceServers(config?: ServerConfig | null): RTCIceServer[] {
   const servers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
+    {
+      urls: [
+        'turn:openrelay.metered.ca:80',
+        'turn:openrelay.metered.ca:443',
+        'turns:openrelay.metered.ca:443',
+      ],
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ];
   if (config?.turnUrl) {
     servers.push({
@@ -51,34 +63,65 @@ export function subscribeIncomingSignals(
   return channel;
 }
 
-export async function sendCallSignal(
+function getOrCreateOutboundChannel(
   sb: SupabaseClient,
   targetUsername: string,
-  signal: CallSignalPayload,
-): Promise<void> {
-  const ch = sb.channel(`pulse_call_${targetUsername}`, {
+): Promise<RealtimeChannel> {
+  const existing = outboundChannels.get(targetUsername);
+  const existingReady = outboundReady.get(targetUsername);
+  if (existing && existingReady) {
+    return existingReady.then(() => existing);
+  }
+
+  const topic = `pulse_call_tx_${targetUsername}`;
+  const ch = sb.channel(topic, {
     config: { broadcast: { self: false } },
   });
+  // Listen on same peer room name (`pulse_call_<target>`) via HTTP/WS send
+  void ch;
+  outboundChannels.delete(targetUsername);
 
-  await new Promise<void>((resolve) => {
-    const timer = window.setTimeout(resolve, 1500);
-    ch.subscribe((status) => {
+  const realCh = sb.channel(`pulse_call_${targetUsername}`, {
+    config: { broadcast: { self: false } },
+  });
+  outboundChannels.set(targetUsername, realCh);
+
+  const readyPromise = new Promise<void>((resolve) => {
+    const timer = window.setTimeout(resolve, 1800);
+    realCh.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         window.clearTimeout(timer);
         resolve();
       }
     });
   });
+  outboundReady.set(targetUsername, readyPromise);
+  return readyPromise.then(() => realCh);
+}
 
+export async function sendCallSignal(
+  sb: SupabaseClient,
+  targetUsername: string,
+  signal: CallSignalPayload,
+): Promise<void> {
+  const ch = await getOrCreateOutboundChannel(sb, targetUsername);
   await ch.send({
     type: 'broadcast',
     event: 'signal',
     payload: signal,
   });
+}
 
-  window.setTimeout(() => {
+export function releaseOutboundChannel(
+  sb: SupabaseClient,
+  targetUsername: string,
+): void {
+  const ch = outboundChannels.get(targetUsername);
+  if (ch) {
     void sb.removeChannel(ch);
-  }, 500);
+    outboundChannels.delete(targetUsername);
+    outboundReady.delete(targetUsername);
+  }
 }
 
 export async function requestCallMediaStream(

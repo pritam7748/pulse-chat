@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  CircleDot,
-  MessageCircle,
-  Phone,
-  Settings,
-} from 'lucide-react';
-import { APP_CONFIG, isAdminUsername } from './config';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { CircleDot, MessageCircle, Phone, Settings } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { CallOverlay } from './components/CallOverlay';
 import { CallsTab } from './components/CallsTab';
@@ -15,22 +11,32 @@ import { ServerSetupScreen } from './components/ServerSetupScreen';
 import { SettingsTab } from './components/SettingsTab';
 import { StatusTab } from './components/StatusTab';
 import { VerifyPhoneScreen } from './components/VerifyPhoneScreen';
+import { APP_CONFIG, isAdminUsername } from './config';
+import {
+  ensureCallNotificationPermission,
+  notifyIncomingCallInBackground,
+} from './services/callNotifications';
 import {
   approvePhoneVerification,
+  createRingingCallLog,
+  deleteMessageForEveryone,
   deleteStatus,
   fetchActiveStatuses,
   fetchAllProfiles,
   fetchCallLogs,
+  fetchChatContactsProfiles,
   fetchMessagesForUser,
   fetchProfile,
+  findExactUserForChat,
   markConversationRead,
   markStatusViewed,
   postStatus,
   registerAccount,
-  saveCallLog,
+  rejectUserRegistration,
   sendMessage,
   signInAccount,
   touchPresence,
+  updateCallLogStatus,
   updateMyProfile,
   uploadMediaFile,
 } from './services/chatApi';
@@ -44,6 +50,7 @@ import {
 } from './services/supabaseClient';
 import {
   getIceServers,
+  releaseOutboundChannel,
   requestCallMediaStream,
   sendCallSignal,
   subscribeIncomingSignals,
@@ -91,14 +98,18 @@ export function App() {
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const callSessionRef = useRef<ActiveCallSession | null>(null);
+  const activeCallLogIdRef = useRef<string | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const disconnectGraceRef = useRef<number | null>(null);
 
   useEffect(() => {
     callSessionRef.current = callSession;
   }, [callSession]);
 
   const sb = getSupabaseClient(serverConfig);
+  const isAdmin = myProfile ? isAdminUsername(myProfile.username) : false;
 
   // Restore saved username session on startup
   useEffect(() => {
@@ -110,19 +121,36 @@ export function App() {
     });
   }, [sb, myProfile]);
 
+  useEffect(() => {
+    if (myProfile) {
+      void ensureCallNotificationPermission();
+    }
+  }, [myProfile]);
+
   const loadAllData = useCallback(async () => {
     if (!sb || !myProfile) return;
     try {
-      const [profs, msgs, stats, logs] = await Promise.all([
-        fetchAllProfiles(sb, myProfile.username),
+      const [msgs, stats, logs] = await Promise.all([
         fetchMessagesForUser(sb, myProfile.username),
         fetchActiveStatuses(sb),
         fetchCallLogs(sb, myProfile.username),
       ]);
-      setProfiles(profs);
       setMessages(msgs);
       setStatuses(stats);
       setCallLogs(logs);
+
+      if (isAdminUsername(myProfile.username)) {
+        const allProfs = await fetchAllProfiles(sb, myProfile.username);
+        setProfiles(allProfs);
+      } else {
+        const contactProfs = await fetchChatContactsProfiles(
+          sb,
+          myProfile.username,
+          msgs,
+          logs,
+        );
+        setProfiles(contactProfs);
+      }
     } catch {
       // Ignore transient refresh errors
     }
@@ -138,7 +166,33 @@ export function App() {
     return () => window.clearInterval(presenceTimer);
   }, [sb, myProfile, loadAllData]);
 
-  // Realtime DB subscriptions for messages, statuses, profiles, and call logs
+  // Refresh data when resuming from background/minimized
+  useEffect(() => {
+    const onResume = () => {
+      if (!document.hidden && sb && myProfile) {
+        void loadAllData();
+      }
+    };
+    document.addEventListener('visibilitychange', onResume);
+
+    let capHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive && sb && myProfile) {
+          void loadAllData();
+        }
+      }).then((h) => {
+        capHandle = h;
+      });
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', onResume);
+      if (capHandle) void capHandle.remove();
+    };
+  }, [sb, myProfile, loadAllData]);
+
+  // Realtime DB subscriptions
   useEffect(() => {
     if (!sb || !myProfile) return;
 
@@ -159,6 +213,20 @@ export function App() {
               );
               if (msg.receiver_username === myProfile.username) {
                 playMessageSound();
+                const peerName = msg.sender_username;
+                setProfiles((prev) => {
+                  if (prev.some((p) => p.username === peerName)) return prev;
+                  void fetchProfile(sb, peerName).then((p) => {
+                    if (p) {
+                      setProfiles((curr) =>
+                        curr.some((x) => x.username === p.username)
+                          ? curr
+                          : [p, ...curr],
+                      );
+                    }
+                  });
+                  return prev;
+                });
                 if (activePeer?.username === msg.sender_username) {
                   void markConversationRead(
                     sb,
@@ -186,8 +254,20 @@ export function App() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'profiles' },
-        () => {
-          void fetchAllProfiles(sb, myProfile.username).then(setProfiles);
+        (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const oldRow = payload.old as { username?: string };
+            if (oldRow?.username === myProfile.username) {
+              clearCurrentUsername();
+              setMyProfile(null);
+              setActivePeer(null);
+              setAuthError('Your registration was rejected by the admin.');
+              return;
+            }
+          }
+          if (isAdminUsername(myProfile.username)) {
+            void fetchAllProfiles(sb, myProfile.username).then(setProfiles);
+          }
           void fetchProfile(sb, myProfile.username).then((p) => {
             if (p) setMyProfile(p);
           });
@@ -207,10 +287,21 @@ export function App() {
     };
   }, [sb, myProfile, activePeer?.username]);
 
-  // Clean up WebRTC resources
   const cleanupCall = useCallback(() => {
     stopRingtone();
+    if (disconnectGraceRef.current !== null) {
+      window.clearTimeout(disconnectGraceRef.current);
+      disconnectGraceRef.current = null;
+    }
+    const current = callSessionRef.current;
+    if (sb && current) {
+      releaseOutboundChannel(sb, current.peerUsername);
+    }
     if (pcRef.current) {
+      pcRef.current.onicecandidate = null;
+      pcRef.current.ontrack = null;
+      pcRef.current.onconnectionstatechange = null;
+      pcRef.current.oniceconnectionstatechange = null;
       pcRef.current.close();
       pcRef.current = null;
     }
@@ -218,12 +309,26 @@ export function App() {
       localStreamRef.current.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
     }
+    remoteStreamRef.current = null;
     pendingIceRef.current = [];
+    activeCallLogIdRef.current = null;
     setLocalStream(null);
     setRemoteStream(null);
     setCallSession(null);
     setMicMuted(false);
     setCameraOff(false);
+  }, [sb]);
+
+  const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
+    while (pendingIceRef.current.length > 0) {
+      const cand = pendingIceRef.current.shift();
+      if (!cand) continue;
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(cand));
+      } catch {
+        // Ignore stale candidate
+      }
+    }
   }, []);
 
   const createPeerConnection = useCallback(
@@ -231,6 +336,7 @@ export function App() {
       if (!sb || !myProfile) return null;
       const pc = new RTCPeerConnection({
         iceServers: getIceServers(serverConfig),
+        iceCandidatePoolSize: 4,
       });
 
       pc.onicecandidate = (e) => {
@@ -248,30 +354,67 @@ export function App() {
       };
 
       pc.ontrack = (e) => {
-        const stream = e.streams[0];
-        if (stream) {
-          setRemoteStream(stream);
+        const incomingStream = e.streams[0];
+        if (incomingStream) {
+          remoteStreamRef.current = incomingStream;
+          setRemoteStream(incomingStream);
+        } else {
+          if (!remoteStreamRef.current) {
+            remoteStreamRef.current = new MediaStream();
+          }
+          remoteStreamRef.current.addTrack(e.track);
+          setRemoteStream(new MediaStream(remoteStreamRef.current.getTracks()));
+        }
+      };
+
+      const markConnected = () => {
+        if (disconnectGraceRef.current !== null) {
+          window.clearTimeout(disconnectGraceRef.current);
+          disconnectGraceRef.current = null;
+        }
+        stopRingtone();
+        setCallSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                phase: 'connected',
+                startedAt: prev.startedAt ?? Date.now(),
+              }
+            : null,
+        );
+        if (activeCallLogIdRef.current) {
+          void updateCallLogStatus(sb, activeCallLogIdRef.current, 'answered');
         }
       };
 
       pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'connected') {
-          stopRingtone();
-          setCallSession((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  phase: 'connected',
-                  startedAt: prev.startedAt ?? Date.now(),
-                }
-              : null,
-          );
-        } else if (
-          pc.connectionState === 'failed' ||
-          pc.connectionState === 'disconnected' ||
-          pc.connectionState === 'closed'
-        ) {
+        const state = pc.connectionState;
+        if (state === 'connected') {
+          markConnected();
+        } else if (state === 'disconnected') {
+          if (disconnectGraceRef.current === null) {
+            disconnectGraceRef.current = window.setTimeout(() => {
+              if (
+                pcRef.current?.connectionState === 'disconnected' ||
+                pcRef.current?.connectionState === 'failed'
+              ) {
+                cleanupCall();
+              }
+            }, 7000);
+          }
+        } else if (state === 'failed' || state === 'closed') {
           cleanupCall();
+        }
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        if (
+          pc.iceConnectionState === 'connected' ||
+          pc.iceConnectionState === 'completed'
+        ) {
+          markConnected();
+        } else if (pc.iceConnectionState === 'failed') {
+          pc.restartIce();
         }
       };
 
@@ -303,7 +446,13 @@ export function App() {
             });
             return;
           }
+          activeCallLogIdRef.current = signal.callLogId ?? null;
           startRingtone(true);
+          void notifyIncomingCallInBackground(
+            signal.fromDisplayName,
+            signal.from,
+            signal.callType,
+          );
           setCallSession({
             callId: signal.callId,
             peerUsername: signal.from,
@@ -360,19 +509,19 @@ export function App() {
         if (signal.type === 'offer' && signal.sdp) {
           void (async () => {
             try {
-              const pc =
-                pcRef.current ??
-                createPeerConnection(
+              let pc = pcRef.current;
+              if (!pc) {
+                pc = createPeerConnection(
                   current.peerUsername,
                   current.callId,
                   current.callType,
                 );
-              if (!pc) return;
-              await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp!));
-              for (const cand of pendingIceRef.current) {
-                await pc.addIceCandidate(new RTCIceCandidate(cand));
               }
-              pendingIceRef.current = [];
+              if (!pc) return;
+              await pc.setRemoteDescription(
+                new RTCSessionDescription(signal.sdp!),
+              );
+              await flushPendingIce(pc);
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
               await sendCallSignal(sb, current.peerUsername, {
@@ -392,23 +541,22 @@ export function App() {
         }
 
         if (signal.type === 'answer' && signal.sdp && pcRef.current) {
+          const answerSdp = signal.sdp;
           void (async () => {
-            await pcRef.current?.setRemoteDescription(
-              new RTCSessionDescription(signal.sdp!),
+            if (!pcRef.current) return;
+            await pcRef.current.setRemoteDescription(
+              new RTCSessionDescription(answerSdp),
             );
-            for (const cand of pendingIceRef.current) {
-              await pcRef.current?.addIceCandidate(new RTCIceCandidate(cand));
-            }
-            pendingIceRef.current = [];
+            await flushPendingIce(pcRef.current);
           })();
           return;
         }
 
         if (signal.type === 'ice' && signal.candidate) {
           if (pcRef.current?.remoteDescription) {
-            void pcRef.current.addIceCandidate(
-              new RTCIceCandidate(signal.candidate),
-            );
+            void pcRef.current
+              .addIceCandidate(new RTCIceCandidate(signal.candidate))
+              .catch(() => {});
           } else {
             pendingIceRef.current.push(signal.candidate);
           }
@@ -424,11 +572,18 @@ export function App() {
     return () => {
       void sb.removeChannel(channel);
     };
-  }, [sb, myProfile, createPeerConnection, cleanupCall]);
+  }, [sb, myProfile, createPeerConnection, flushPendingIce, cleanupCall]);
 
   const handleStartCall = async (peer: UserProfile, callType: CallType) => {
     if (!sb || !myProfile || callSession) return;
+    if (peer.username === myProfile.username) return;
     const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const logId = await createRingingCallLog(sb, {
+      caller: myProfile.username,
+      callee: peer.username,
+      callType,
+    });
+    activeCallLogIdRef.current = logId;
     startRingtone(false);
     setCallSession({
       callId,
@@ -441,6 +596,7 @@ export function App() {
     await sendCallSignal(sb, peer.username, {
       type: 'invite',
       callId,
+      callLogId: logId,
       from: myProfile.username,
       fromDisplayName: myProfile.display_name,
       to: peer.username,
@@ -452,7 +608,9 @@ export function App() {
     if (!sb || !myProfile || !callSession) return;
     stopRingtone();
     try {
-      setCallSession((prev) => (prev ? { ...prev, phase: 'connecting' } : null));
+      setCallSession((prev) =>
+        prev ? { ...prev, phase: 'connecting' } : null,
+      );
       const stream = await requestCallMediaStream(callSession.callType, 'user');
       localStreamRef.current = stream;
       setLocalStream(stream);
@@ -488,13 +646,7 @@ export function App() {
       to: callSession.peerUsername,
       callType: callSession.callType,
     });
-    await saveCallLog(sb, {
-      caller: callSession.peerUsername,
-      callee: myProfile.username,
-      callType: callSession.callType,
-      status: 'rejected',
-      durationSeconds: 0,
-    });
+    await updateCallLogStatus(sb, activeCallLogIdRef.current, 'rejected', 0);
     cleanupCall();
   };
 
@@ -511,13 +663,12 @@ export function App() {
       to: callSession.peerUsername,
       callType: callSession.callType,
     });
-    await saveCallLog(sb, {
-      caller: myProfile.username,
-      callee: callSession.peerUsername,
-      callType: callSession.callType,
-      status: durationSec > 0 ? 'ended' : 'missed',
-      durationSeconds: durationSec,
-    });
+    await updateCallLogStatus(
+      sb,
+      activeCallLogIdRef.current,
+      durationSec > 0 ? 'ended' : 'missed',
+      durationSec,
+    );
     cleanupCall();
   };
 
@@ -563,11 +714,11 @@ export function App() {
         setLocalStream(new MediaStream(oldStream.getTracks()));
       }
     } catch {
-      // Ignore if single-camera device
+      // Ignore on single-camera devices
     }
   };
 
-  // Screen 1: Server Config if Supabase isn't connected yet
+  // Screen 1: Server Config
   if (!serverConfig || editingServer) {
     return (
       <ServerSetupScreen
@@ -614,7 +765,9 @@ export function App() {
             saveCurrentUsername(profile.username);
             setMyProfile(profile);
           } catch (err) {
-            setAuthError(err instanceof Error ? err.message : 'Sign in failed.');
+            setAuthError(
+              err instanceof Error ? err.message : 'Sign in failed.',
+            );
           } finally {
             setAuthLoading(false);
           }
@@ -623,18 +776,24 @@ export function App() {
     );
   }
 
-  // Screen 3: Reverse Phone Verification Gate (₹0 WhatsApp / SMS)
+  // Screen 3: Reverse Phone Verification Gate
   if (
     APP_CONFIG.requirePhoneVerification &&
     !myProfile.phone_verified &&
-    !isAdminUsername(myProfile.username)
+    !isAdmin
   ) {
     return (
       <VerifyPhoneScreen
         profile={myProfile}
         onCheckStatus={async () => {
           const fresh = await fetchProfile(sb, myProfile.username);
-          if (fresh) setMyProfile(fresh);
+          if (fresh) {
+            setMyProfile(fresh);
+          } else {
+            clearCurrentUsername();
+            setMyProfile(null);
+            setAuthError('Your registration was rejected by the admin.');
+          }
         }}
         onSignOut={() => {
           clearCurrentUsername();
@@ -655,6 +814,16 @@ export function App() {
       )
     : [];
 
+  // Privacy: non-admins only see statuses from themselves, their chat contacts, or admin
+  const visibleStatuses = isAdmin
+    ? statuses
+    : statuses.filter(
+        (s) =>
+          s.username === myProfile.username ||
+          isAdminUsername(s.username) ||
+          profiles.some((p) => p.username === s.username),
+      );
+
   return (
     <div className="min-h-full bg-slate-100 flex flex-col">
       {/* Top Bar */}
@@ -667,7 +836,9 @@ export function App() {
               className="w-8 h-8 rounded-lg object-cover border border-white/15 shrink-0"
             />
             <div className="min-w-0">
-              <h1 className="text-base font-bold truncate">PulseChat</h1>
+              <h1 className="text-base font-bold truncate">
+                PulseChat {isAdmin ? '· Admin' : ''}
+              </h1>
               <p className="text-[11px] text-emerald-200 truncate">
                 @{myProfile.username} · {myProfile.display_name}
               </p>
@@ -681,11 +852,27 @@ export function App() {
         {activeTab === 'chats' && (
           <ChatsTab
             myUsername={myProfile.username}
+            isAdmin={isAdmin}
             profiles={profiles}
             messages={messages}
             onOpenChat={(peer) => {
               setActivePeer(peer);
               void markConversationRead(sb, myProfile.username, peer.username);
+            }}
+            onLookupExactUser={async (username) => {
+              const found = await findExactUserForChat(
+                sb,
+                username,
+                myProfile.username,
+              );
+              if (found) {
+                setProfiles((prev) =>
+                  prev.some((p) => p.username === found.username)
+                    ? prev
+                    : [found, ...prev],
+                );
+              }
+              return found;
             }}
           />
         )}
@@ -693,7 +880,7 @@ export function App() {
         {activeTab === 'status' && (
           <StatusTab
             myProfile={myProfile}
-            statuses={statuses}
+            statuses={visibleStatuses}
             onPostTextStatus={async (textContent, bgColor) => {
               await postStatus(sb, {
                 username: myProfile.username,
@@ -736,7 +923,9 @@ export function App() {
             myUsername={myProfile.username}
             profiles={profiles}
             callLogs={callLogs}
-            onStartCall={(peer, callType) => void handleStartCall(peer, callType)}
+            onStartCall={(peer, callType) =>
+              void handleStartCall(peer, callType)
+            }
           />
         )}
 
@@ -751,6 +940,12 @@ export function App() {
                 prev.map((p) =>
                   p.username === username ? { ...p, phone_verified: true } : p,
                 ),
+              );
+            }}
+            onRejectVerification={async (username) => {
+              await rejectUserRegistration(sb, username);
+              setProfiles((prev) =>
+                prev.filter((p) => p.username !== username),
               );
             }}
             onSaveProfile={async (patch) => {
@@ -808,7 +1003,25 @@ export function App() {
               prev.some((m) => m.id === created.id) ? prev : [...prev, created],
             );
           }}
-          onStartCall={(peer, callType) => void handleStartCall(peer, callType)}
+          onDeleteForEveryone={async (messageId) => {
+            await deleteMessageForEveryone(sb, messageId);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      deleted_for_everyone: true,
+                      kind: 'text',
+                      body: '',
+                      media_url: '',
+                    }
+                  : m,
+              ),
+            );
+          }}
+          onStartCall={(peer, callType) =>
+            void handleStartCall(peer, callType)
+          }
         />
       )}
 

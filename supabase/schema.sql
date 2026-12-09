@@ -29,9 +29,12 @@ create table if not exists public.messages (
   kind text not null check (kind in ('text', 'image', 'video')),
   body text not null default '',
   media_url text not null default '',
+  deleted_for_everyone boolean not null default false,
   read_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+alter table public.messages add column if not exists deleted_for_everyone boolean not null default false;
 
 create index if not exists idx_messages_pair_time
   on public.messages (sender_username, receiver_username, created_at);

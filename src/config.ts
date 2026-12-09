@@ -12,6 +12,31 @@ export const APP_CONFIG = {
   adminUsernames: ['its_pritam', 'mr_pritam'] as readonly string[],
   /** Require reverse WhatsApp/SMS phone verification before chatting */
   requirePhoneVerification: true,
+  /** Default STUN + Metered TURN servers so 4G CGNAT calls connect automatically */
+  defaultIceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    {
+      urls: 'turn:global.relay.metered.ca:80',
+      username: '250fb0c16020a90a5697c96f',
+      credential: 'GECBW2XyjToeP6w4',
+    },
+    {
+      urls: 'turn:global.relay.metered.ca:80?transport=tcp',
+      username: '250fb0c16020a90a5697c96f',
+      credential: 'GECBW2XyjToeP6w4',
+    },
+    {
+      urls: 'turn:global.relay.metered.ca:443',
+      username: '250fb0c16020a90a5697c96f',
+      credential: 'GECBW2XyjToeP6w4',
+    },
+    {
+      urls: 'turns:global.relay.metered.ca:443?transport=tcp',
+      username: '250fb0c16020a90a5697c96f',
+      credential: 'GECBW2XyjToeP6w4',
+    },
+  ] as RTCIceServer[],
 } as const;
 
 export function isAdminUsername(username: string): boolean {

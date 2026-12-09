@@ -1,4 +1,5 @@
 import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
+import { APP_CONFIG } from '../config';
 import type { CallType, ServerConfig } from '../types';
 
 export interface CallSignalPayload {
@@ -24,11 +25,9 @@ const outboundChannels = new Map<string, RealtimeChannel>();
 const outboundQueues = new Map<string, Promise<void>>();
 
 export function getIceServers(config?: ServerConfig | null): RTCIceServer[] {
-  const servers: RTCIceServer[] = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-  ];
+  const servers: RTCIceServer[] = APP_CONFIG.defaultIceServers.map((entry) => ({
+    ...entry,
+  }));
   const rawTurn = config?.turnUrl?.trim();
   if (rawTurn) {
     const turnUrls = rawTurn

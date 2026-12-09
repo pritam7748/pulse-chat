@@ -8,11 +8,14 @@ import {
 } from './webrtc';
 
 describe('webrtc helpers', () => {
-  it('returns clean STUN servers without deprecated openrelayproject credentials', () => {
+  it('returns default Google STUN and configured Metered TURN servers', () => {
     const servers = getIceServers(null);
-    expect(servers.length).toBe(3);
+    expect(servers.length).toBe(6);
     expect(JSON.stringify(servers)).not.toContain('openrelayproject');
     expect(servers[0]).toEqual({ urls: 'stun:stun.l.google.com:19302' });
+    expect(servers.some((s) => String(s.urls).includes('global.relay.metered.ca'))).toBe(
+      true,
+    );
   });
 
   it('appends optional custom TURN servers including comma-separated URLs', () => {
@@ -23,8 +26,8 @@ describe('webrtc helpers', () => {
       turnUsername: ' user1 ',
       turnCredential: ' pass1 ',
     });
-    expect(servers).toHaveLength(4);
-    expect(servers[3]).toEqual({
+    expect(servers).toHaveLength(7);
+    expect(servers[6]).toEqual({
       urls: [
         'turn:global.relay.metered.ca:80',
         'turns:global.relay.metered.ca:443',

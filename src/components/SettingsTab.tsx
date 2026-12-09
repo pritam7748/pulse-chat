@@ -303,8 +303,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               Call Relay (Optional TURN)
             </h3>
             <p className="text-[11px] text-slate-500">
-              Uses free Google STUN by default. Add Metered/OpenRelay TURN if a
-              strict mobile network blocks video calls.
+              Uses free Google &amp; Cloudflare STUN by default. If mobile data
+              (4G CGNAT) or Brave Shields blocks calls, create a free relay at{' '}
+              <a
+                href="https://www.metered.ca/tools/openrelay/"
+                target="_blank"
+                rel="noreferrer"
+                className="text-emerald-700 underline font-semibold"
+              >
+                metered.ca/tools/openrelay
+              </a>{' '}
+              and paste credentials below.
             </p>
           </div>
         </div>

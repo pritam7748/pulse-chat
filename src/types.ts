@@ -71,4 +71,5 @@ export interface ActiveCallSession {
   callType: CallType;
   phase: CallPhase;
   startedAt: number | null;
+  iceStage?: string;
 }

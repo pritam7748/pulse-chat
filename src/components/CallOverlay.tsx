@@ -58,9 +58,11 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   useEffect(() => {
     if (remoteVideoRef.current && remoteStream) {
       remoteVideoRef.current.srcObject = remoteStream;
+      void remoteVideoRef.current.play().catch(() => {});
     }
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream;
+      void remoteAudioRef.current.play().catch(() => {});
     }
   }, [remoteStream]);
 
@@ -81,8 +83,12 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       : session.phase === 'outgoing'
         ? 'Ringing...'
         : session.phase === 'connecting'
-          ? 'Connecting...'
-          : formatCallTimer(elapsedMs);
+          ? session.iceStage
+            ? `Connecting (${session.iceStage})`
+            : 'Connecting...'
+          : session.iceStage
+            ? `${formatCallTimer(elapsedMs)} · ${session.iceStage}`
+            : formatCallTimer(elapsedMs);
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col justify-between safe-top safe-bottom">

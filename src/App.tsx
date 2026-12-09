@@ -49,6 +49,7 @@ import {
   saveServerConfig,
 } from './services/supabaseClient';
 import {
+  describeMediaError,
   getIceServers,
   releaseOutboundChannel,
   requestCallMediaStream,
@@ -95,6 +96,7 @@ export function App() {
   const [micMuted, setMicMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [callError, setCallError] = useState<string | null>(null);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -103,49 +105,57 @@ export function App() {
   const activeCallLogIdRef = useRef<string | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const disconnectGraceRef = useRef<number | null>(null);
+  const connectingTimeoutRef = useRef<number | null>(null);
+  const myProfileRef = useRef<UserProfile | null>(myProfile);
+  myProfileRef.current = myProfile;
+  const activePeerRef = useRef<UserProfile | null>(activePeer);
+  activePeerRef.current = activePeer;
+  const serverConfigRef = useRef<ServerConfig | null>(serverConfig);
+  serverConfigRef.current = serverConfig;
 
   useEffect(() => {
     callSessionRef.current = callSession;
   }, [callSession]);
 
   const sb = getSupabaseClient(serverConfig);
-  const isAdmin = myProfile ? isAdminUsername(myProfile.username) : false;
+  const myUsername = myProfile?.username ?? null;
+  const isAdmin = myUsername ? isAdminUsername(myUsername) : false;
 
   // Restore saved username session on startup
   useEffect(() => {
     const savedUser = loadSavedUsername();
-    if (!sb || !savedUser || myProfile) return;
+    if (!sb || !savedUser || myUsername) return;
     void fetchProfile(sb, savedUser).then((p) => {
       if (p) setMyProfile(p);
       else clearCurrentUsername();
     });
-  }, [sb, myProfile]);
+  }, [sb, myUsername]);
 
   useEffect(() => {
-    if (myProfile) {
+    if (myUsername) {
       void ensureCallNotificationPermission();
     }
-  }, [myProfile]);
+  }, [myUsername]);
 
   const loadAllData = useCallback(async () => {
-    if (!sb || !myProfile) return;
+    if (!sb || !myUsername) return;
     try {
       const [msgs, stats, logs] = await Promise.all([
-        fetchMessagesForUser(sb, myProfile.username),
+        fetchMessagesForUser(sb, myUsername),
         fetchActiveStatuses(sb),
-        fetchCallLogs(sb, myProfile.username),
+        fetchCallLogs(sb, myUsername),
       ]);
       setMessages(msgs);
       setStatuses(stats);
       setCallLogs(logs);
 
-      if (isAdminUsername(myProfile.username)) {
-        const allProfs = await fetchAllProfiles(sb, myProfile.username);
+      if (isAdminUsername(myUsername)) {
+        const allProfs = await fetchAllProfiles(sb, myUsername);
         setProfiles(allProfs);
       } else {
         const contactProfs = await fetchChatContactsProfiles(
           sb,
-          myProfile.username,
+          myUsername,
           msgs,
           logs,
         );
@@ -154,22 +164,22 @@ export function App() {
     } catch {
       // Ignore transient refresh errors
     }
-  }, [sb, myProfile]);
+  }, [sb, myUsername]);
 
   useEffect(() => {
-    if (!sb || !myProfile) return;
+    if (!sb || !myUsername) return;
     void loadAllData();
-    void touchPresence(sb, myProfile.username);
+    void touchPresence(sb, myUsername);
     const presenceTimer = window.setInterval(() => {
-      void touchPresence(sb, myProfile.username);
+      void touchPresence(sb, myUsername);
     }, 35_000);
     return () => window.clearInterval(presenceTimer);
-  }, [sb, myProfile, loadAllData]);
+  }, [sb, myUsername, loadAllData]);
 
   // Refresh data when resuming from background/minimized
   useEffect(() => {
     const onResume = () => {
-      if (!document.hidden && sb && myProfile) {
+      if (!document.hidden && sb && myUsername) {
         void loadAllData();
       }
     };
@@ -178,7 +188,7 @@ export function App() {
     let capHandle: { remove: () => Promise<void> } | null = null;
     if (Capacitor.isNativePlatform()) {
       void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-        if (isActive && sb && myProfile) {
+        if (isActive && sb && myUsername) {
           void loadAllData();
         }
       }).then((h) => {
@@ -190,14 +200,14 @@ export function App() {
       document.removeEventListener('visibilitychange', onResume);
       if (capHandle) void capHandle.remove();
     };
-  }, [sb, myProfile, loadAllData]);
+  }, [sb, myUsername, loadAllData]);
 
-  // Realtime DB subscriptions
+  // Realtime DB subscriptions (never tear down on presence heartbeats)
   useEffect(() => {
-    if (!sb || !myProfile) return;
+    if (!sb || !myUsername) return;
 
     const channel = sb
-      .channel(`pulse_db_${myProfile.username}`)
+      .channel(`pulse_db_${myUsername}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'messages' },
@@ -205,13 +215,13 @@ export function App() {
           if (payload.eventType === 'INSERT') {
             const msg = payload.new as ChatMessage;
             if (
-              msg.sender_username === myProfile.username ||
-              msg.receiver_username === myProfile.username
+              msg.sender_username === myUsername ||
+              msg.receiver_username === myUsername
             ) {
               setMessages((prev) =>
                 prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
               );
-              if (msg.receiver_username === myProfile.username) {
+              if (msg.receiver_username === myUsername) {
                 playMessageSound();
                 const peerName = msg.sender_username;
                 setProfiles((prev) => {
@@ -227,10 +237,10 @@ export function App() {
                   });
                   return prev;
                 });
-                if (activePeer?.username === msg.sender_username) {
+                if (activePeerRef.current?.username === msg.sender_username) {
                   void markConversationRead(
                     sb,
-                    myProfile.username,
+                    myUsername,
                     msg.sender_username,
                   );
                 }
@@ -257,7 +267,7 @@ export function App() {
         (payload) => {
           if (payload.eventType === 'DELETE') {
             const oldRow = payload.old as { username?: string };
-            if (oldRow?.username === myProfile.username) {
+            if (oldRow?.username === myUsername) {
               clearCurrentUsername();
               setMyProfile(null);
               setActivePeer(null);
@@ -265,10 +275,10 @@ export function App() {
               return;
             }
           }
-          if (isAdminUsername(myProfile.username)) {
-            void fetchAllProfiles(sb, myProfile.username).then(setProfiles);
+          if (isAdminUsername(myUsername)) {
+            void fetchAllProfiles(sb, myUsername).then(setProfiles);
           }
-          void fetchProfile(sb, myProfile.username).then((p) => {
+          void fetchProfile(sb, myUsername).then((p) => {
             if (p) setMyProfile(p);
           });
         },
@@ -277,7 +287,7 @@ export function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'call_logs' },
         () => {
-          void fetchCallLogs(sb, myProfile.username).then(setCallLogs);
+          void fetchCallLogs(sb, myUsername).then(setCallLogs);
         },
       )
       .subscribe();
@@ -285,39 +295,49 @@ export function App() {
     return () => {
       void sb.removeChannel(channel);
     };
-  }, [sb, myProfile, activePeer?.username]);
+  }, [sb, myUsername]);
 
-  const cleanupCall = useCallback(() => {
-    stopRingtone();
-    if (disconnectGraceRef.current !== null) {
-      window.clearTimeout(disconnectGraceRef.current);
-      disconnectGraceRef.current = null;
-    }
-    const current = callSessionRef.current;
-    if (sb && current) {
-      releaseOutboundChannel(sb, current.peerUsername);
-    }
-    if (pcRef.current) {
-      pcRef.current.onicecandidate = null;
-      pcRef.current.ontrack = null;
-      pcRef.current.onconnectionstatechange = null;
-      pcRef.current.oniceconnectionstatechange = null;
-      pcRef.current.close();
-      pcRef.current = null;
-    }
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((t) => t.stop());
-      localStreamRef.current = null;
-    }
-    remoteStreamRef.current = null;
-    pendingIceRef.current = [];
-    activeCallLogIdRef.current = null;
-    setLocalStream(null);
-    setRemoteStream(null);
-    setCallSession(null);
-    setMicMuted(false);
-    setCameraOff(false);
-  }, [sb]);
+  const cleanupCall = useCallback(
+    (errorMessage?: string) => {
+      stopRingtone();
+      if (disconnectGraceRef.current !== null) {
+        window.clearTimeout(disconnectGraceRef.current);
+        disconnectGraceRef.current = null;
+      }
+      if (connectingTimeoutRef.current !== null) {
+        window.clearTimeout(connectingTimeoutRef.current);
+        connectingTimeoutRef.current = null;
+      }
+      const current = callSessionRef.current;
+      if (sb && current) {
+        releaseOutboundChannel(sb, current.peerUsername);
+      }
+      if (pcRef.current) {
+        pcRef.current.onicecandidate = null;
+        pcRef.current.ontrack = null;
+        pcRef.current.onconnectionstatechange = null;
+        pcRef.current.oniceconnectionstatechange = null;
+        pcRef.current.close();
+        pcRef.current = null;
+      }
+      if (localStreamRef.current) {
+        localStreamRef.current.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+      }
+      remoteStreamRef.current = null;
+      pendingIceRef.current = [];
+      activeCallLogIdRef.current = null;
+      setLocalStream(null);
+      setRemoteStream(null);
+      setCallSession(null);
+      setMicMuted(false);
+      setCameraOff(false);
+      if (errorMessage) {
+        setCallError(errorMessage);
+      }
+    },
+    [sb],
+  );
 
   const flushPendingIce = useCallback(async (pc: RTCPeerConnection) => {
     while (pendingIceRef.current.length > 0) {
@@ -333,23 +353,35 @@ export function App() {
 
   const createPeerConnection = useCallback(
     (peerUsername: string, callId: string, callType: CallType) => {
-      if (!sb || !myProfile) return null;
+      const profile = myProfileRef.current;
+      if (!sb || !profile) return null;
       const pc = new RTCPeerConnection({
-        iceServers: getIceServers(serverConfig),
+        iceServers: getIceServers(serverConfigRef.current),
         iceCandidatePoolSize: 4,
       });
+
+      if (connectingTimeoutRef.current !== null) {
+        window.clearTimeout(connectingTimeoutRef.current);
+      }
+      connectingTimeoutRef.current = window.setTimeout(() => {
+        if (callSessionRef.current?.phase === 'connecting') {
+          cleanupCall(
+            'Call connection timed out. Disable Brave Shields or add a free TURN server in Settings -> Call Relay.',
+          );
+        }
+      }, 25_000);
 
       pc.onicecandidate = (e) => {
         if (e.candidate) {
           void sendCallSignal(sb, peerUsername, {
             type: 'ice',
             callId,
-            from: myProfile.username,
-            fromDisplayName: myProfile.display_name,
+            from: profile.username,
+            fromDisplayName: profile.display_name,
             to: peerUsername,
             callType,
             candidate: e.candidate.toJSON(),
-          });
+          }).catch(() => {});
         }
       };
 
@@ -372,12 +404,17 @@ export function App() {
           window.clearTimeout(disconnectGraceRef.current);
           disconnectGraceRef.current = null;
         }
+        if (connectingTimeoutRef.current !== null) {
+          window.clearTimeout(connectingTimeoutRef.current);
+          connectingTimeoutRef.current = null;
+        }
         stopRingtone();
         setCallSession((prev) =>
           prev
             ? {
                 ...prev,
                 phase: 'connected',
+                iceStage: undefined,
                 startedAt: prev.startedAt ?? Date.now(),
               }
             : null,
@@ -391,47 +428,72 @@ export function App() {
         const state = pc.connectionState;
         if (state === 'connected') {
           markConnected();
-        } else if (state === 'disconnected') {
+        } else if (state === 'disconnected' || state === 'failed') {
+          setCallSession((prev) =>
+            prev
+              ? { ...prev, iceStage: state === 'failed' ? 'Retrying...' : 'Reconnecting...' }
+              : null,
+          );
+          if (state === 'failed') {
+            try {
+              pc.restartIce();
+            } catch {
+              // Ignore
+            }
+          }
           if (disconnectGraceRef.current === null) {
             disconnectGraceRef.current = window.setTimeout(() => {
               if (
                 pcRef.current?.connectionState === 'disconnected' ||
                 pcRef.current?.connectionState === 'failed'
               ) {
-                cleanupCall();
+                cleanupCall(
+                  'Network blocked direct P2P call. Disable Brave Shields or add free TURN in Settings -> Call Relay.',
+                );
               }
             }, 7000);
           }
-        } else if (state === 'failed' || state === 'closed') {
+        } else if (state === 'closed') {
           cleanupCall();
         }
       };
 
       pc.oniceconnectionstatechange = () => {
-        if (
-          pc.iceConnectionState === 'connected' ||
-          pc.iceConnectionState === 'completed'
-        ) {
+        const ice = pc.iceConnectionState;
+        if (ice === 'checking') {
+          setCallSession((prev) =>
+            prev ? { ...prev, iceStage: 'Checking network...' } : null,
+          );
+        } else if (ice === 'connected' || ice === 'completed') {
           markConnected();
-        } else if (pc.iceConnectionState === 'failed') {
-          pc.restartIce();
+        } else if (ice === 'failed') {
+          setCallSession((prev) =>
+            prev ? { ...prev, iceStage: 'Retrying route...' } : null,
+          );
+          try {
+            pc.restartIce();
+          } catch {
+            // Ignore
+          }
         }
       };
 
       pcRef.current = pc;
       return pc;
     },
-    [sb, myProfile, serverConfig, cleanupCall],
+    [sb, cleanupCall],
   );
 
-  // Incoming WebRTC signaling listener
+  // Incoming WebRTC signaling listener (bound strictly to username string)
   useEffect(() => {
-    if (!sb || !myProfile) return;
+    if (!sb || !myUsername) return;
 
     const channel = subscribeIncomingSignals(
       sb,
-      myProfile.username,
+      myUsername,
       (signal: CallSignalPayload) => {
+        const profile = myProfileRef.current;
+        if (!profile) return;
         const current = callSessionRef.current;
 
         if (signal.type === 'invite') {
@@ -439,13 +501,14 @@ export function App() {
             void sendCallSignal(sb, signal.from, {
               type: 'reject',
               callId: signal.callId,
-              from: myProfile.username,
-              fromDisplayName: myProfile.display_name,
+              from: profile.username,
+              fromDisplayName: profile.display_name,
               to: signal.from,
               callType: signal.callType,
-            });
+            }).catch(() => {});
             return;
           }
+          setCallError(null);
           activeCallLogIdRef.current = signal.callLogId ?? null;
           startRingtone(true);
           void notifyIncomingCallInBackground(
@@ -471,7 +534,9 @@ export function App() {
             try {
               stopRingtone();
               setCallSession((prev) =>
-                prev ? { ...prev, phase: 'connecting' } : null,
+                prev
+                  ? { ...prev, phase: 'connecting', iceStage: 'Starting media...' }
+                  : null,
               );
               const stream = await requestCallMediaStream(
                 current.callType,
@@ -493,14 +558,14 @@ export function App() {
               await sendCallSignal(sb, current.peerUsername, {
                 type: 'offer',
                 callId: current.callId,
-                from: myProfile.username,
-                fromDisplayName: myProfile.display_name,
+                from: profile.username,
+                fromDisplayName: profile.display_name,
                 to: current.peerUsername,
                 callType: current.callType,
                 sdp: offer,
               });
-            } catch {
-              cleanupCall();
+            } catch (err) {
+              cleanupCall(describeMediaError(err));
             }
           })();
           return;
@@ -527,14 +592,14 @@ export function App() {
               await sendCallSignal(sb, current.peerUsername, {
                 type: 'answer',
                 callId: current.callId,
-                from: myProfile.username,
-                fromDisplayName: myProfile.display_name,
+                from: profile.username,
+                fromDisplayName: profile.display_name,
                 to: current.peerUsername,
                 callType: current.callType,
                 sdp: answer,
               });
-            } catch {
-              cleanupCall();
+            } catch (err) {
+              cleanupCall(describeMediaError(err));
             }
           })();
           return;
@@ -543,11 +608,15 @@ export function App() {
         if (signal.type === 'answer' && signal.sdp && pcRef.current) {
           const answerSdp = signal.sdp;
           void (async () => {
-            if (!pcRef.current) return;
-            await pcRef.current.setRemoteDescription(
-              new RTCSessionDescription(answerSdp),
-            );
-            await flushPendingIce(pcRef.current);
+            try {
+              if (!pcRef.current) return;
+              await pcRef.current.setRemoteDescription(
+                new RTCSessionDescription(answerSdp),
+              );
+              await flushPendingIce(pcRef.current);
+            } catch (err) {
+              cleanupCall(describeMediaError(err));
+            }
           })();
           return;
         }
@@ -572,11 +641,12 @@ export function App() {
     return () => {
       void sb.removeChannel(channel);
     };
-  }, [sb, myProfile, createPeerConnection, flushPendingIce, cleanupCall]);
+  }, [sb, myUsername, createPeerConnection, flushPendingIce, cleanupCall]);
 
   const handleStartCall = async (peer: UserProfile, callType: CallType) => {
     if (!sb || !myProfile || callSession) return;
     if (peer.username === myProfile.username) return;
+    setCallError(null);
     const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const logId = await createRingingCallLog(sb, {
       caller: myProfile.username,
@@ -593,23 +663,32 @@ export function App() {
       phase: 'outgoing',
       startedAt: null,
     });
-    await sendCallSignal(sb, peer.username, {
-      type: 'invite',
-      callId,
-      callLogId: logId,
-      from: myProfile.username,
-      fromDisplayName: myProfile.display_name,
-      to: peer.username,
-      callType,
-    });
+    try {
+      await sendCallSignal(sb, peer.username, {
+        type: 'invite',
+        callId,
+        callLogId: logId,
+        from: myProfile.username,
+        fromDisplayName: myProfile.display_name,
+        to: peer.username,
+        callType,
+      });
+    } catch (err) {
+      cleanupCall(
+        err instanceof Error ? err.message : 'Could not reach peer to ring.',
+      );
+    }
   };
 
   const handleAcceptCall = async () => {
     if (!sb || !myProfile || !callSession) return;
     stopRingtone();
+    setCallError(null);
     try {
       setCallSession((prev) =>
-        prev ? { ...prev, phase: 'connecting' } : null,
+        prev
+          ? { ...prev, phase: 'connecting', iceStage: 'Starting media...' }
+          : null,
       );
       const stream = await requestCallMediaStream(callSession.callType, 'user');
       localStreamRef.current = stream;
@@ -631,45 +710,53 @@ export function App() {
         to: callSession.peerUsername,
         callType: callSession.callType,
       });
-    } catch {
-      cleanupCall();
+    } catch (err) {
+      cleanupCall(describeMediaError(err));
     }
   };
 
   const handleRejectCall = async () => {
     if (!sb || !myProfile || !callSession) return;
-    await sendCallSignal(sb, callSession.peerUsername, {
+    const peer = callSession.peerUsername;
+    const callId = callSession.callId;
+    const callType = callSession.callType;
+    const logId = activeCallLogIdRef.current;
+    cleanupCall();
+    await sendCallSignal(sb, peer, {
       type: 'reject',
-      callId: callSession.callId,
+      callId,
       from: myProfile.username,
       fromDisplayName: myProfile.display_name,
-      to: callSession.peerUsername,
-      callType: callSession.callType,
-    });
-    await updateCallLogStatus(sb, activeCallLogIdRef.current, 'rejected', 0);
-    cleanupCall();
+      to: peer,
+      callType,
+    }).catch(() => {});
+    await updateCallLogStatus(sb, logId, 'rejected', 0).catch(() => {});
   };
 
   const handleEndCall = async () => {
     if (!sb || !myProfile || !callSession) return;
+    const peer = callSession.peerUsername;
+    const callId = callSession.callId;
+    const callType = callSession.callType;
+    const logId = activeCallLogIdRef.current;
     const durationSec = callSession.startedAt
       ? Math.round((Date.now() - callSession.startedAt) / 1000)
       : 0;
-    await sendCallSignal(sb, callSession.peerUsername, {
+    cleanupCall();
+    await sendCallSignal(sb, peer, {
       type: 'end',
-      callId: callSession.callId,
+      callId,
       from: myProfile.username,
       fromDisplayName: myProfile.display_name,
-      to: callSession.peerUsername,
-      callType: callSession.callType,
-    });
+      to: peer,
+      callType,
+    }).catch(() => {});
     await updateCallLogStatus(
       sb,
-      activeCallLogIdRef.current,
+      logId,
       durationSec > 0 ? 'ended' : 'missed',
       durationSec,
-    );
-    cleanupCall();
+    ).catch(() => {});
   };
 
   const handleToggleMute = () => {
@@ -849,6 +936,18 @@ export function App() {
 
       {/* Main Tab Area */}
       <main className="flex-1 max-w-lg w-full mx-auto px-4 pt-4 pb-24">
+        {callError && (
+          <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start justify-between gap-2">
+            <span>{callError}</span>
+            <button
+              type="button"
+              onClick={() => setCallError(null)}
+              className="font-bold text-rose-600 hover:text-rose-900 shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {activeTab === 'chats' && (
           <ChatsTab
             myUsername={myProfile.username}

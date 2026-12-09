@@ -21,28 +21,27 @@ export interface CallSignalPayload {
 }
 
 const outboundChannels = new Map<string, RealtimeChannel>();
-const outboundReady = new Map<string, Promise<void>>();
+const outboundQueues = new Map<string, Promise<void>>();
 
 export function getIceServers(config?: ServerConfig | null): RTCIceServer[] {
   const servers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    {
-      urls: [
-        'turn:openrelay.metered.ca:80',
-        'turn:openrelay.metered.ca:443',
-        'turns:openrelay.metered.ca:443',
-      ],
-      username: 'openrelayproject',
-      credential: 'openrelayproject',
-    },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ];
-  if (config?.turnUrl) {
-    servers.push({
-      urls: config.turnUrl,
-      username: config.turnUsername || undefined,
-      credential: config.turnCredential || undefined,
-    });
+  const rawTurn = config?.turnUrl?.trim();
+  if (rawTurn) {
+    const turnUrls = rawTurn
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (turnUrls.length > 0) {
+      servers.push({
+        urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+        username: config?.turnUsername?.trim() || undefined,
+        credential: config?.turnCredential?.trim() || undefined,
+      });
+    }
   }
   return servers;
 }
@@ -63,53 +62,46 @@ export function subscribeIncomingSignals(
   return channel;
 }
 
-function getOrCreateOutboundChannel(
+function getOutboundChannel(
   sb: SupabaseClient,
   targetUsername: string,
-): Promise<RealtimeChannel> {
+): RealtimeChannel {
   const existing = outboundChannels.get(targetUsername);
-  const existingReady = outboundReady.get(targetUsername);
-  if (existing && existingReady) {
-    return existingReady.then(() => existing);
-  }
+  if (existing) return existing;
 
-  const topic = `pulse_call_tx_${targetUsername}`;
-  const ch = sb.channel(topic, {
+  const ch = sb.channel(`pulse_call_${targetUsername}`, {
     config: { broadcast: { self: false } },
   });
-  // Listen on same peer room name (`pulse_call_<target>`) via HTTP/WS send
-  void ch;
-  outboundChannels.delete(targetUsername);
-
-  const realCh = sb.channel(`pulse_call_${targetUsername}`, {
-    config: { broadcast: { self: false } },
-  });
-  outboundChannels.set(targetUsername, realCh);
-
-  const readyPromise = new Promise<void>((resolve) => {
-    const timer = window.setTimeout(resolve, 1800);
-    realCh.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        window.clearTimeout(timer);
-        resolve();
-      }
-    });
-  });
-  outboundReady.set(targetUsername, readyPromise);
-  return readyPromise.then(() => realCh);
+  outboundChannels.set(targetUsername, ch);
+  return ch;
 }
 
-export async function sendCallSignal(
+export function sendCallSignal(
   sb: SupabaseClient,
   targetUsername: string,
   signal: CallSignalPayload,
 ): Promise<void> {
-  const ch = await getOrCreateOutboundChannel(sb, targetUsername);
-  await ch.send({
-    type: 'broadcast',
-    event: 'signal',
-    payload: signal,
-  });
+  const prev = outboundQueues.get(targetUsername) ?? Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const ch = getOutboundChannel(sb, targetUsername);
+      if (typeof ch.httpSend === 'function') {
+        const res = await ch.httpSend('signal', signal);
+        if (!res.success && signal.type !== 'ice') {
+          throw new Error(res.error || 'Failed to deliver call signal.');
+        }
+        return;
+      }
+      await ch.send({
+        type: 'broadcast',
+        event: 'signal',
+        payload: signal,
+      });
+    });
+
+  outboundQueues.set(targetUsername, next);
+  return next;
 }
 
 export function releaseOutboundChannel(
@@ -120,8 +112,24 @@ export function releaseOutboundChannel(
   if (ch) {
     void sb.removeChannel(ch);
     outboundChannels.delete(targetUsername);
-    outboundReady.delete(targetUsername);
   }
+  outboundQueues.delete(targetUsername);
+}
+
+export function describeMediaError(err: unknown): string {
+  const name = err instanceof DOMException ? err.name : '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'Microphone/camera permission was denied. Please allow access and try again.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'No working microphone was found on this device.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'Microphone or camera is currently busy in another app or tab.';
+  }
+  return err instanceof Error
+    ? err.message
+    : 'Could not access microphone or camera.';
 }
 
 export async function requestCallMediaStream(
@@ -133,19 +141,39 @@ export async function requestCallMediaStream(
       'Camera/microphone access requires HTTPS or the Android APK.',
     );
   }
-  return navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    },
-    video:
-      callType === 'video'
-        ? {
-            facingMode,
-            width: { ideal: 720 },
-            height: { ideal: 1280 },
-          }
-        : false,
-  });
+  const audioConstraints: MediaTrackConstraints = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
+  if (callType !== 'video') {
+    return navigator.mediaDevices.getUserMedia({
+      audio: audioConstraints,
+      video: false,
+    });
+  }
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: audioConstraints,
+      video: {
+        facingMode,
+        width: { ideal: 720 },
+        height: { ideal: 1280 },
+      },
+    });
+  } catch (err) {
+    const name = err instanceof DOMException ? err.name : '';
+    if (
+      name === 'NotFoundError' ||
+      name === 'DevicesNotFoundError' ||
+      name === 'NotReadableError' ||
+      name === 'OverconstrainedError'
+    ) {
+      return navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: false,
+      });
+    }
+    throw err;
+  }
 }

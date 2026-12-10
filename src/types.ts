@@ -48,6 +48,8 @@ export interface ChatMessage {
   created_at: string;
 }
 
+export type StatusPrivacy = 'contacts' | 'everyone';
+
 export interface StatusPost {
   id: string;
   username: string;
@@ -57,6 +59,7 @@ export interface StatusPost {
   bg_color: string;
   media_url: string;
   caption: string;
+  privacy?: StatusPrivacy;
   viewers: string[];
   created_at: string;
   expires_at: string;

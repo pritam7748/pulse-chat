@@ -158,8 +158,8 @@ export async function requestCallMediaStream(
       audio: audioConstraints,
       video: {
         facingMode,
-        width: { ideal: 720 },
-        height: { ideal: 1280 },
+        width: { ideal: 640 },
+        height: { ideal: 480 },
       },
     });
   } catch (err) {

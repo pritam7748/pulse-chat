@@ -1,4 +1,33 @@
-import type { ChatMessage, MessageKind } from '../types';
+import type { ChatMessage, MessageKind, StatusPost, StatusPrivacy } from '../types';
+
+const STATUS_EVERYONE_TAG = '\u200B__PCPUB__';
+
+export function encodeStatusPrivacyText(
+  value: string,
+  privacy: StatusPrivacy,
+): string {
+  const clean = value.startsWith(STATUS_EVERYONE_TAG)
+    ? value.slice(STATUS_EVERYONE_TAG.length)
+    : value;
+  return privacy === 'everyone' ? `${STATUS_EVERYONE_TAG}${clean}` : clean;
+}
+
+export function decodeStatusPost(raw: StatusPost): StatusPost {
+  const isTextPublic = Boolean(raw.text_content?.startsWith(STATUS_EVERYONE_TAG));
+  const isCaptionPublic = Boolean(raw.caption?.startsWith(STATUS_EVERYONE_TAG));
+  const privacy: StatusPrivacy =
+    raw.privacy ?? (isTextPublic || isCaptionPublic ? 'everyone' : 'contacts');
+  return {
+    ...raw,
+    privacy,
+    text_content: isTextPublic
+      ? raw.text_content.slice(STATUS_EVERYONE_TAG.length)
+      : raw.text_content,
+    caption: isCaptionPublic
+      ? raw.caption.slice(STATUS_EVERYONE_TAG.length)
+      : raw.caption,
+  };
+}
 
 const META_PREFIX = '\u200B__PCMETA__';
 const META_SUFFIX = '__PCEND__\n';

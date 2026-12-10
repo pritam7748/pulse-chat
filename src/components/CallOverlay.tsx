@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
   Phone,
   PhoneOff,
   RefreshCw,
@@ -48,6 +50,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [fillScreen, setFillScreen] = useState(false);
 
   useEffect(() => {
     if (localVideoRef.current && localStream) {
@@ -100,7 +103,9 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           ref={remoteVideoRef}
           autoPlay
           playsInline
-          className="absolute inset-0 w-full h-full object-cover"
+          className={`absolute inset-0 w-full h-full bg-black ${
+            fillScreen ? 'object-cover' : 'object-contain'
+          }`}
         />
       )}
 
@@ -111,7 +116,7 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
           autoPlay
           muted
           playsInline
-          className="absolute top-16 right-4 z-20 w-28 h-40 rounded-2xl object-cover border-2 border-white/30 shadow-xl bg-black"
+          className="absolute top-16 right-4 z-20 w-24 h-32 rounded-2xl object-contain border-2 border-white/30 shadow-xl bg-slate-900"
         />
       )}
 
@@ -207,6 +212,20 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
                   aria-label="Flip camera"
                 >
                   <RefreshCw className="w-5 h-5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFillScreen((prev) => !prev)}
+                  className="w-13 h-13 rounded-full bg-white/20 text-white flex items-center justify-center"
+                  aria-label={fillScreen ? 'Fit video' : 'Fill screen'}
+                  title={fillScreen ? 'Fit full frame' : 'Fill screen'}
+                >
+                  {fillScreen ? (
+                    <Minimize2 className="w-5 h-5" />
+                  ) : (
+                    <Maximize2 className="w-5 h-5" />
+                  )}
                 </button>
               </>
             )}

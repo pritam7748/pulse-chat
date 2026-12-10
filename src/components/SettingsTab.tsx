@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
+  Ban,
   Camera,
   Check,
   CheckCircle2,
@@ -22,6 +23,8 @@ interface SettingsTabProps {
   profile: UserProfile;
   serverConfig: ServerConfig;
   pendingVerifications: UserProfile[];
+  blockedUsernames: string[];
+  onUnblockUser: (username: string) => void;
   onApproveVerification: (username: string) => Promise<void>;
   onRejectVerification: (username: string) => Promise<void>;
   onUploadAvatar: (file: File) => Promise<void>;
@@ -43,6 +46,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   profile,
   serverConfig,
   pendingVerifications,
+  blockedUsernames,
+  onUnblockUser,
   onApproveVerification,
   onRejectVerification,
   onUploadAvatar,
@@ -428,6 +433,37 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           Save TURN Settings
         </button>
       </section>
+
+      {/* Blocked Users */}
+      {blockedUsernames.length > 0 && (
+        <section className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-2.5 shadow-xs">
+          <div className="flex items-center gap-2">
+            <Ban className="w-4 h-4 text-rose-600" />
+            <h3 className="text-sm font-bold text-slate-900">
+              Blocked Users ({blockedUsernames.length})
+            </h3>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {blockedUsernames.map((uname) => (
+              <div
+                key={uname}
+                className="py-2 flex items-center justify-between gap-2"
+              >
+                <span className="text-xs font-semibold text-slate-800">
+                  @{uname}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onUnblockUser(uname)}
+                  className="px-3 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold"
+                >
+                  Unblock
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="flex gap-2">
         {!hasConfiguredAppConfig() && (

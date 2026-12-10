@@ -6,13 +6,16 @@ import type {
   ChatMessage,
   MessageKind,
   StatusPost,
+  StatusPrivacy,
   UserProfile,
 } from '../types';
 import { compressImageFile } from '../utils/imageCompress';
 import {
   addDeletedForMeId,
   decodeChatMessage,
+  decodeStatusPost,
   encodeRichMessageFallback,
+  encodeStatusPrivacyText,
   loadDeletedForMeIds,
 } from '../utils/messageCodec';
 import {
@@ -567,10 +570,12 @@ export async function fetchActiveStatuses(
     .order('created_at', { ascending: false })
     .limit(100);
   if (error) throw new Error(error.message);
-  return ((data as StatusPost[]) ?? []).map((s) => ({
-    ...s,
-    viewers: Array.isArray(s.viewers) ? s.viewers : [],
-  }));
+  return ((data as StatusPost[]) ?? []).map((s) =>
+    decodeStatusPost({
+      ...s,
+      viewers: Array.isArray(s.viewers) ? s.viewers : [],
+    }),
+  );
 }
 
 export async function postStatus(
@@ -583,18 +588,29 @@ export async function postStatus(
     bgColor?: string;
     mediaUrl?: string;
     caption?: string;
+    privacy?: StatusPrivacy;
   },
 ): Promise<StatusPost> {
+  const privacy: StatusPrivacy = input.privacy ?? 'contacts';
+  const encodedText =
+    input.kind === 'text'
+      ? encodeStatusPrivacyText(input.textContent ?? '', privacy)
+      : input.textContent ?? '';
+  const encodedCaption =
+    input.kind !== 'text'
+      ? encodeStatusPrivacyText(input.caption ?? '', privacy)
+      : input.caption ?? '';
+
   const { data, error } = await sb
     .from('statuses')
     .insert({
       username: input.username,
       display_name: input.displayName,
       kind: input.kind,
-      text_content: input.textContent ?? '',
+      text_content: encodedText,
       bg_color: input.bgColor ?? '#065f46',
       media_url: input.mediaUrl ?? '',
-      caption: input.caption ?? '',
+      caption: encodedCaption,
       viewers: [],
     })
     .select('*')
@@ -602,7 +618,7 @@ export async function postStatus(
   if (error || !data) {
     throw new Error(error?.message || 'Could not post status.');
   }
-  return data as StatusPost;
+  return decodeStatusPost(data as StatusPost);
 }
 
 export async function markStatusViewed(

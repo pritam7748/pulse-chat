@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatMessage } from '../types';
+import type { ChatMessage, StatusPost } from '../types';
 import {
   decodeChatMessage,
+  decodeStatusPost,
   encodeRichMessageFallback,
+  encodeStatusPrivacyText,
   formatFileSize,
   summarizeMessagePreview,
 } from './messageCodec';
@@ -102,5 +104,41 @@ describe('messageCodec', () => {
     expect(contactDec.contact_phone).toBe('+919876543210');
     expect(contactDec.contact_username).toBe('rahul_s');
     expect(summarizeMessagePreview(contactDec)).toBe('Contact: Rahul Sen');
+  });
+
+  it('encodes and decodes status privacy between contacts and everyone', () => {
+    const publicText = encodeStatusPrivacyText('Hello world', 'everyone');
+    const decodedPublic = decodeStatusPost({
+      id: 's1',
+      username: 'rahul',
+      display_name: 'Rahul',
+      kind: 'text',
+      text_content: publicText,
+      bg_color: '#065f46',
+      media_url: '',
+      caption: '',
+      viewers: [],
+      created_at: '2026-12-10T10:00:00Z',
+      expires_at: '2026-12-11T10:00:00Z',
+    } as StatusPost);
+    expect(decodedPublic.privacy).toBe('everyone');
+    expect(decodedPublic.text_content).toBe('Hello world');
+
+    const contactsOnlyText = encodeStatusPrivacyText('Private update', 'contacts');
+    const decodedContacts = decodeStatusPost({
+      id: 's2',
+      username: 'rahul',
+      display_name: 'Rahul',
+      kind: 'text',
+      text_content: contactsOnlyText,
+      bg_color: '#065f46',
+      media_url: '',
+      caption: '',
+      viewers: [],
+      created_at: '2026-12-10T10:00:00Z',
+      expires_at: '2026-12-11T10:00:00Z',
+    } as StatusPost);
+    expect(decodedContacts.privacy).toBe('contacts');
+    expect(decodedContacts.text_content).toBe('Private update');
   });
 });

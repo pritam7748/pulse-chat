@@ -74,6 +74,11 @@ import type {
   StatusPost,
   UserProfile,
 } from './types';
+import {
+  blockUsername,
+  loadBlockedUsers,
+  unblockUsername,
+} from './utils/blockedUsers';
 import { decodeChatMessage } from './utils/messageCodec';
 import { playMessageSound, startRingtone, stopRingtone } from './utils/sound';
 
@@ -98,6 +103,7 @@ export function App() {
   const [typingPeers, setTypingPeers] = useState<
     Record<string, 'typing' | 'recording'>
   >({});
+  const [blockedUsers, setBlockedUsers] = useState<string[]>([]);
 
   // WebRTC call state
   const [callSession, setCallSession] = useState<ActiveCallSession | null>(
@@ -119,6 +125,8 @@ export function App() {
   const disconnectGraceRef = useRef<number | null>(null);
   const connectingTimeoutRef = useRef<number | null>(null);
   const typingTimersRef = useRef<Record<string, number>>({});
+  const blockedUsersRef = useRef<string[]>(blockedUsers);
+  blockedUsersRef.current = blockedUsers;
   const myProfileRef = useRef<UserProfile | null>(myProfile);
   myProfileRef.current = myProfile;
   const activePeerRef = useRef<UserProfile | null>(activePeer);
@@ -151,6 +159,9 @@ export function App() {
   useEffect(() => {
     if (myUsername) {
       void ensureCallNotificationPermission();
+      setBlockedUsers(loadBlockedUsers(myUsername));
+    } else {
+      setBlockedUsers([]);
     }
   }, [myUsername]);
 
@@ -321,6 +332,9 @@ export function App() {
                 prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
               );
               if (msg.receiver_username === myUsername && !msg.deleted_for_everyone) {
+                if (blockedUsersRef.current.includes(msg.sender_username)) {
+                  return;
+                }
                 setTypingPeers((prev) => {
                   if (!(msg.sender_username in prev)) return prev;
                   const copy = { ...prev };
@@ -619,6 +633,7 @@ export function App() {
 
         if (signal.type === 'typing') {
           const from = signal.from;
+          if (blockedUsersRef.current.includes(from)) return;
           const st = signal.typingState ?? 'idle';
           if (typingTimersRef.current[from]) {
             window.clearTimeout(typingTimersRef.current[from]);
@@ -645,7 +660,7 @@ export function App() {
         }
 
         if (signal.type === 'invite') {
-          if (current) {
+          if (current || blockedUsersRef.current.includes(signal.from)) {
             void sendCallSignal(sb, signal.from, {
               type: 'reject',
               callId: signal.callId,
@@ -1059,15 +1074,13 @@ export function App() {
       )
     : [];
 
-  // Privacy: non-admins only see statuses from themselves, their chat contacts, or admin
-  const visibleStatuses = isAdmin
-    ? statuses
-    : statuses.filter(
-        (s) =>
-          s.username === myProfile.username ||
-          isAdminUsername(s.username) ||
-          profiles.some((p) => p.username === s.username),
-      );
+  // Status Privacy: owner always sees own; blocked users hidden; 'everyone' visible to all; 'contacts' visible to contacts
+  const visibleStatuses = statuses.filter((s) => {
+    if (s.username === myProfile.username) return true;
+    if (blockedUsers.includes(s.username)) return false;
+    if (s.privacy === 'everyone') return true;
+    return profiles.some((p) => p.username === s.username);
+  });
 
   return (
     <div className="min-h-full bg-slate-100 flex flex-col">
@@ -1146,18 +1159,20 @@ export function App() {
         {activeTab === 'status' && (
           <StatusTab
             myProfile={myProfile}
+            profiles={profiles}
             statuses={visibleStatuses}
-            onPostTextStatus={async (textContent, bgColor) => {
+            onPostTextStatus={async (textContent, bgColor, privacy) => {
               await postStatus(sb, {
                 username: myProfile.username,
                 displayName: myProfile.display_name,
                 kind: 'text',
                 textContent,
                 bgColor,
+                privacy,
               });
               void fetchActiveStatuses(sb).then(setStatuses);
             }}
-            onPostMediaStatus={async (file, caption) => {
+            onPostMediaStatus={async (file, caption, privacy) => {
               const { url, kind } = await uploadMediaFile(
                 sb,
                 'status',
@@ -1170,6 +1185,7 @@ export function App() {
                 kind,
                 mediaUrl: url,
                 caption,
+                privacy,
               });
               void fetchActiveStatuses(sb).then(setStatuses);
             }}
@@ -1200,6 +1216,10 @@ export function App() {
             profile={myProfile}
             serverConfig={serverConfig}
             pendingVerifications={profiles.filter((p) => !p.phone_verified)}
+            blockedUsernames={blockedUsers}
+            onUnblockUser={(username) =>
+              setBlockedUsers(unblockUsername(myProfile.username, username))
+            }
             onApproveVerification={async (username) => {
               await approvePhoneVerification(sb, username);
               setProfiles((prev) =>
@@ -1248,6 +1268,15 @@ export function App() {
           knownProfiles={profiles}
           messages={activeConversationMessages}
           peerActivity={typingPeers[resolvedActivePeer.username] ?? null}
+          isBlocked={blockedUsers.includes(resolvedActivePeer.username)}
+          onToggleBlock={() => {
+            const target = resolvedActivePeer.username;
+            setBlockedUsers(
+              blockedUsers.includes(target)
+                ? unblockUsername(myProfile.username, target)
+                : blockUsername(myProfile.username, target),
+            );
+          }}
           onBack={closeChatRoom}
           onTypingChange={(state) => {
             void sendCallSignal(sb, resolvedActivePeer.username, {

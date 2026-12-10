@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
+  Camera,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -17,12 +18,15 @@ import {
   Phone,
   Reply,
   Send,
+  ShieldCheck,
   Smile,
+  Smartphone,
   Trash2,
   UserPlus,
   Video,
   X,
 } from 'lucide-react';
+import { pickDeviceContact } from '../services/contactsPicker';
 import type { CallType, ChatMessage, UserProfile } from '../types';
 import {
   formatFileSize,
@@ -55,6 +59,8 @@ interface ChatRoomProps {
   knownProfiles: UserProfile[];
   messages: ChatMessage[];
   peerActivity?: 'typing' | 'recording' | null;
+  isBlocked?: boolean;
+  onToggleBlock?: () => void;
   onBack: () => void;
   onTypingChange: (state: 'typing' | 'recording' | 'idle') => void;
   onSendText: (text: string, replyTo?: ReplyTarget | null) => Promise<void>;
@@ -97,6 +103,8 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
   knownProfiles,
   messages,
   peerActivity,
+  isBlocked = false,
+  onToggleBlock,
   onBack,
   onTypingChange,
   onSendText,
@@ -128,6 +136,9 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [contactUsername, setContactUsername] = useState('');
+  const [contactPickerError, setContactPickerError] = useState<string | null>(
+    null,
+  );
 
   // Voice recording state
   const [recording, setRecording] = useState(false);
@@ -153,6 +164,7 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const docInputRef = useRef<HTMLInputElement | null>(null);
   const msgRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -551,16 +563,18 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            disabled={isBlocked}
             onClick={() => onStartCall(peer, 'video')}
-            className="p-2.5 rounded-full hover:bg-white/15 active:bg-white/25"
+            className="p-2.5 rounded-full hover:bg-white/15 active:bg-white/25 disabled:opacity-40"
             aria-label="Video Call"
           >
             <Video className="w-5 h-5" />
           </button>
           <button
             type="button"
+            disabled={isBlocked}
             onClick={() => onStartCall(peer, 'audio')}
-            className="p-2.5 rounded-full hover:bg-white/15 active:bg-white/25"
+            className="p-2.5 rounded-full hover:bg-white/15 active:bg-white/25 disabled:opacity-40"
             aria-label="Audio Call"
           >
             <Phone className="w-5 h-5" />
@@ -1021,8 +1035,27 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
         <div className="bg-rose-600 text-white px-4 py-2 text-xs">{error}</div>
       )}
 
-      {/* Composer / Voice Recorder Bar */}
-      {recording ? (
+      {/* Composer / Blocked / Voice Recorder Bar */}
+      {isBlocked ? (
+        <div className="bg-slate-900 text-white px-4 py-3 safe-bottom flex items-center justify-between gap-3 border-t border-slate-800">
+          <div className="flex items-center gap-2 min-w-0">
+            <Ban className="w-4 h-4 text-rose-400 shrink-0" />
+            <p className="text-xs truncate">
+              You blocked <strong>@{peer.username}</strong>. Messages &amp; calls
+              are disabled.
+            </p>
+          </div>
+          {onToggleBlock && (
+            <button
+              type="button"
+              onClick={onToggleBlock}
+              className="px-3.5 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold shrink-0"
+            >
+              Unblock
+            </button>
+          )}
+        </div>
+      ) : recording ? (
         <div className="bg-[#f0f2f5] px-3 py-2 safe-bottom flex items-center justify-between gap-3 border-t border-slate-200">
           <button
             type="button"
@@ -1058,6 +1091,17 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
             ref={imageInputRef}
             type="file"
             accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              handlePickFile(e.target.files?.[0], 'image');
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
             className="hidden"
             onChange={(e) => {
               handlePickFile(e.target.files?.[0], 'image');
@@ -1136,6 +1180,19 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
               }
               className="flex-1 px-2 py-2.5 bg-transparent text-sm focus:outline-none min-w-0"
             />
+            <button
+              type="button"
+              onClick={() => {
+                setAttachMenuOpen(false);
+                setEmojiOpen(false);
+                cameraInputRef.current?.click();
+              }}
+              className="p-1.5 rounded-full text-slate-500 hover:text-emerald-600 shrink-0 transition"
+              aria-label="Open camera to capture photo"
+              title="Take Photo"
+            >
+              <Camera className="w-5 h-5" />
+            </button>
           </div>
 
           {text.trim() || pendingMedia ? (
@@ -1293,6 +1350,33 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
                 </div>
               </div>
             )}
+
+            {onToggleBlock && (
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleBlock();
+                  setPeerProfileOpen(false);
+                }}
+                className={`w-full py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border ${
+                  isBlocked
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                }`}
+              >
+                {isBlocked ? (
+                  <>
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Unblock @{peer.username}</span>
+                  </>
+                ) : (
+                  <>
+                    <Ban className="w-4 h-4" />
+                    <span>Block @{peer.username}</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1314,12 +1398,52 @@ export const ChatRoom: React.FC<ChatRoomProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => setContactModalOpen(false)}
+                onClick={() => {
+                  setContactPickerError(null);
+                  setContactModalOpen(false);
+                }}
                 className="p-1.5 rounded-full hover:bg-slate-100"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            <button
+              type="button"
+              disabled={sending}
+              onClick={async () => {
+                setContactPickerError(null);
+                try {
+                  const picked = await pickDeviceContact();
+                  if (!picked) return;
+                  setSending(true);
+                  await onSendContact(
+                    { name: picked.name, phone: picked.phone },
+                    replyTo,
+                  );
+                  setReplyTo(null);
+                  setContactModalOpen(false);
+                } catch (err) {
+                  setContactPickerError(
+                    err instanceof Error
+                      ? err.message
+                      : 'Unable to open phone contacts.',
+                  );
+                } finally {
+                  setSending(false);
+                }
+              }}
+              className="w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+            >
+              <Smartphone className="w-4 h-4" />
+              <span>Pick from Phone Contacts</span>
+            </button>
+
+            {contactPickerError && (
+              <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                {contactPickerError}
+              </p>
+            )}
 
             {knownProfiles.length > 0 && (
               <div className="space-y-1.5">

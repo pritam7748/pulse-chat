@@ -3,21 +3,33 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  Globe,
   ImagePlus,
   Loader2,
   Plus,
   Trash2,
   Type,
+  Users,
   X,
 } from 'lucide-react';
-import type { StatusPost, UserProfile } from '../types';
+import type { StatusPost, StatusPrivacy, UserProfile } from '../types';
 import { formatRelativeTime } from '../utils/username';
+import { Avatar } from './Avatar';
 
 interface StatusTabProps {
   myProfile: UserProfile;
+  profiles?: UserProfile[];
   statuses: StatusPost[];
-  onPostTextStatus: (text: string, bgColor: string) => Promise<void>;
-  onPostMediaStatus: (file: File, caption: string) => Promise<void>;
+  onPostTextStatus: (
+    text: string,
+    bgColor: string,
+    privacy: StatusPrivacy,
+  ) => Promise<void>;
+  onPostMediaStatus: (
+    file: File,
+    caption: string,
+    privacy: StatusPrivacy,
+  ) => Promise<void>;
   onMarkViewed: (status: StatusPost) => void;
   onDeleteStatus: (id: string) => void;
 }
@@ -33,6 +45,7 @@ const STATUS_COLORS = [
 
 export const StatusTab: React.FC<StatusTabProps> = ({
   myProfile,
+  profiles = [],
   statuses,
   onPostTextStatus,
   onPostMediaStatus,
@@ -43,6 +56,23 @@ export const StatusTab: React.FC<StatusTabProps> = ({
   const [textBody, setTextBody] = useState('');
   const [bgColor, setBgColor] = useState(STATUS_COLORS[0]);
   const [posting, setPosting] = useState(false);
+  const [privacy, setPrivacy] = useState<StatusPrivacy>(() => {
+    try {
+      const saved = localStorage.getItem('pulsechat_status_privacy');
+      return saved === 'everyone' ? 'everyone' : 'contacts';
+    } catch {
+      return 'contacts';
+    }
+  });
+
+  const updatePrivacy = (next: StatusPrivacy) => {
+    setPrivacy(next);
+    try {
+      localStorage.setItem('pulsechat_status_privacy', next);
+    } catch {
+      // ignore
+    }
+  };
 
   const [mediaModalFile, setMediaModalFile] = useState<{
     file: File;
@@ -114,7 +144,7 @@ export const StatusTab: React.FC<StatusTabProps> = ({
     setPosting(true);
     setError(null);
     try {
-      await onPostTextStatus(textBody.trim(), bgColor);
+      await onPostTextStatus(textBody.trim(), bgColor, privacy);
       setTextBody('');
       setTextModalOpen(false);
     } catch (err) {
@@ -130,7 +160,7 @@ export const StatusTab: React.FC<StatusTabProps> = ({
     setPosting(true);
     setError(null);
     try {
-      await onPostMediaStatus(mediaModalFile.file, mediaCaption.trim());
+      await onPostMediaStatus(mediaModalFile.file, mediaCaption.trim(), privacy);
       URL.revokeObjectURL(mediaModalFile.previewUrl);
       setMediaModalFile(null);
       setMediaCaption('');
@@ -204,6 +234,39 @@ export const StatusTab: React.FC<StatusTabProps> = ({
           </button>
         </div>
 
+        {/* Status Visibility Setting */}
+        <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
+          <span className="text-[11px] font-semibold text-slate-600">
+            Status Visible To:
+          </span>
+          <div className="flex gap-1 bg-white p-0.5 rounded-lg border border-slate-200">
+            <button
+              type="button"
+              onClick={() => updatePrivacy('contacts')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition ${
+                privacy === 'contacts'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Users className="w-3 h-3" />
+              <span>My Contacts</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => updatePrivacy('everyone')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition ${
+                privacy === 'everyone'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Globe className="w-3 h-3" />
+              <span>Everyone</span>
+            </button>
+          </div>
+        </div>
+
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -239,36 +302,48 @@ export const StatusTab: React.FC<StatusTabProps> = ({
           </div>
         ) : (
           <div className="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-xs">
-            {othersGrouped.map((group) => (
-              <button
-                key={group.username}
-                type="button"
-                onClick={() => openViewer(group.username, group.items)}
-                className="w-full px-4 py-3 flex items-center gap-3 hover:bg-slate-50 text-left"
-              >
-                <div
-                  className={`w-12 h-12 rounded-full flex items-center justify-center font-bold text-lg text-white shrink-0 ring-2 ring-offset-2 ${
-                    group.hasUnseen
-                      ? 'ring-emerald-500 bg-emerald-700'
-                      : 'ring-slate-300 bg-slate-500'
-                  }`}
+            {othersGrouped.map((group) => {
+              const prof = profiles.find((p) => p.username === group.username);
+              return (
+                <button
+                  key={group.username}
+                  type="button"
+                  onClick={() => openViewer(group.username, group.items)}
+                  className="w-full px-4 py-3 flex items-center gap-3 hover:bg-slate-50 text-left"
                 >
-                  {group.displayName.slice(0, 1).toUpperCase()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-slate-900 truncate">
-                    {group.displayName}{' '}
-                    <span className="text-xs font-normal text-slate-400">
-                      @{group.username}
-                    </span>
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {group.items.length} update(s) ·{' '}
-                    {formatRelativeTime(group.latestAt)}
-                  </p>
-                </div>
-              </button>
-            ))}
+                  <div
+                    className={`rounded-full ring-2 ring-offset-2 shrink-0 ${
+                      group.hasUnseen ? 'ring-emerald-500' : 'ring-slate-300'
+                    }`}
+                  >
+                    <Avatar
+                      name={group.displayName}
+                      src={prof?.avatar_url}
+                      size="lg"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-slate-900 truncate">
+                      {group.displayName}{' '}
+                      <span className="text-xs font-normal text-slate-400">
+                        @{group.username}
+                      </span>
+                    </p>
+                    <p className="text-xs text-slate-500 flex items-center gap-1.5">
+                      <span>
+                        {group.items.length} update(s) ·{' '}
+                        {formatRelativeTime(group.latestAt)}
+                      </span>
+                      {group.items[0]?.privacy === 'everyone' && (
+                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-semibold">
+                          <Globe className="w-2.5 h-2.5" /> Public
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -426,8 +501,15 @@ export const StatusTab: React.FC<StatusTabProps> = ({
                     @{currentViewed.username}
                   </span>
                 </p>
-                <p className="text-[11px] text-white/75">
-                  {formatRelativeTime(currentViewed.created_at)}
+                <p className="text-[11px] text-white/75 flex items-center gap-1.5">
+                  <span>{formatRelativeTime(currentViewed.created_at)}</span>
+                  {currentViewed.username === myProfile.username && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px]">
+                      {currentViewed.privacy === 'everyone'
+                        ? 'Everyone'
+                        : 'Contacts only'}
+                    </span>
+                  )}
                 </p>
               </div>
               <div className="flex items-center gap-2">

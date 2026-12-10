@@ -70,11 +70,15 @@ export async function notifyNewMessageInBackground(
         ? body
           ? `Video: ${body}`
           : 'Sent you a video'
-        : kind === 'document'
-          ? fileName
-            ? `Document: ${fileName}`
-            : body || 'Sent you a document'
-          : body || 'New message';
+        : kind === 'audio'
+          ? 'Sent a voice message'
+          : kind === 'contact'
+            ? body || 'Shared a contact'
+            : kind === 'document'
+              ? fileName
+                ? `Document: ${fileName}`
+                : body || 'Sent you a document'
+              : body || 'New message';
 
   if (
     typeof Notification !== 'undefined' &&

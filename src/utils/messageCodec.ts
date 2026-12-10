@@ -8,10 +8,16 @@ interface EncodedRichMeta {
   mu?: string;
   fn?: string;
   fs?: number;
+  ad?: number;
+  cn?: string;
+  cp?: string;
+  cu?: string;
   ri?: string;
   rs?: string;
   rp?: string;
 }
+
+const FALLBACK_TEXT_KINDS: MessageKind[] = ['document', 'audio', 'contact'];
 
 export function encodeRichMessageFallback(input: {
   kind: MessageKind;
@@ -19,20 +25,30 @@ export function encodeRichMessageFallback(input: {
   mediaUrl?: string;
   fileName?: string;
   fileSize?: number;
+  audioDuration?: number;
+  contactName?: string;
+  contactPhone?: string;
+  contactUsername?: string;
   replyToId?: string | null;
   replySender?: string;
   replyPreview?: string;
 }): { kind: 'text' | 'image' | 'video'; body: string; mediaUrl: string } {
-  const safeKind: 'text' | 'image' | 'video' =
-    input.kind === 'document' ? 'text' : input.kind;
+  const usesTextFallback = FALLBACK_TEXT_KINDS.includes(input.kind);
+  const safeKind: 'text' | 'image' | 'video' = usesTextFallback
+    ? 'text'
+    : (input.kind as 'text' | 'image' | 'video');
 
   const meta: EncodedRichMeta = {};
-  if (input.kind === 'document') {
-    meta.k = 'document';
+  if (usesTextFallback) {
+    meta.k = input.kind;
     if (input.mediaUrl) meta.mu = input.mediaUrl;
   }
   if (input.fileName) meta.fn = input.fileName;
   if (input.fileSize) meta.fs = input.fileSize;
+  if (input.audioDuration !== undefined) meta.ad = input.audioDuration;
+  if (input.contactName) meta.cn = input.contactName;
+  if (input.contactPhone) meta.cp = input.contactPhone;
+  if (input.contactUsername) meta.cu = input.contactUsername;
   if (input.replyToId) meta.ri = input.replyToId;
   if (input.replySender) meta.rs = input.replySender;
   if (input.replyPreview) meta.rp = input.replyPreview;
@@ -44,7 +60,7 @@ export function encodeRichMessageFallback(input: {
     body: hasMeta
       ? `${META_PREFIX}${JSON.stringify(meta)}${META_SUFFIX}${visibleBody}`
       : visibleBody,
-    mediaUrl: input.kind === 'document' ? '' : input.mediaUrl ?? '',
+    mediaUrl: usesTextFallback ? '' : input.mediaUrl ?? '',
   };
 }
 
@@ -62,6 +78,10 @@ export function decodeChatMessage(raw: ChatMessage): ChatMessage {
           media_url: meta.mu ?? raw.media_url,
           file_name: meta.fn ?? raw.file_name,
           file_size: meta.fs ?? raw.file_size,
+          audio_duration: meta.ad ?? raw.audio_duration,
+          contact_name: meta.cn ?? raw.contact_name,
+          contact_phone: meta.cp ?? raw.contact_phone,
+          contact_username: meta.cu ?? raw.contact_username,
           reply_to_id: meta.ri ?? raw.reply_to_id,
           reply_sender: meta.rs ?? raw.reply_sender,
           reply_preview: meta.rp ?? raw.reply_preview,
@@ -73,6 +93,14 @@ export function decodeChatMessage(raw: ChatMessage): ChatMessage {
     }
   }
   return raw;
+}
+
+export function formatAudioDuration(seconds?: number): string {
+  if (!seconds || seconds <= 0) return '0:00';
+  const s = Math.round(seconds);
+  const mins = Math.floor(s / 60);
+  const rem = String(s % 60).padStart(2, '0');
+  return `${mins}:${rem}`;
 }
 
 export function summarizeMessagePreview(msg: ChatMessage): string {
@@ -87,6 +115,14 @@ export function summarizeMessagePreview(msg: ChatMessage): string {
   }
   if (msg.kind === 'video') {
     return msg.body ? `Video: ${msg.body}` : 'Video';
+  }
+  if (msg.kind === 'audio') {
+    return msg.audio_duration
+      ? `Voice message (${formatAudioDuration(msg.audio_duration)})`
+      : 'Voice message';
+  }
+  if (msg.kind === 'contact') {
+    return msg.contact_name ? `Contact: ${msg.contact_name}` : 'Shared contact';
   }
   if (msg.kind === 'document') {
     return msg.file_name

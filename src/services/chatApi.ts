@@ -8,6 +8,7 @@ import type {
   StatusPost,
   UserProfile,
 } from '../types';
+import { compressImageFile } from '../utils/imageCompress';
 import {
   addDeletedForMeId,
   decodeChatMessage,
@@ -248,14 +249,18 @@ export async function uploadProfileAvatar(
   if (!file.type.startsWith('image/')) {
     throw new Error('Please choose an image file for your profile picture.');
   }
-  if (file.size > MAX_AVATAR_BYTES) {
+  const processed = await compressImageFile(file, {
+    maxDimension: 512,
+    quality: 0.8,
+  });
+  if (processed.size > MAX_AVATAR_BYTES) {
     throw new Error('Profile picture must be smaller than 5 MB.');
   }
 
-  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const ext = processed.name.split('.').pop()?.toLowerCase() || 'jpg';
   const filePath = `avatars/${username}/avatar_${Date.now()}.${ext}`;
-  const { error } = await sb.storage.from(MEDIA_BUCKET).upload(filePath, file, {
-    contentType: file.type || 'image/jpeg',
+  const { error } = await sb.storage.from(MEDIA_BUCKET).upload(filePath, processed, {
+    contentType: processed.type || 'image/jpeg',
     upsert: true,
   });
   if (error) {
@@ -371,41 +376,25 @@ export async function sendMessage(
     mediaUrl?: string;
     fileName?: string;
     fileSize?: number;
+    audioDuration?: number;
+    contactName?: string;
+    contactPhone?: string;
+    contactUsername?: string;
     replyToId?: string | null;
     replySender?: string;
     replyPreview?: string;
   },
 ): Promise<ChatMessage> {
-  const hasExtendedFields =
+  const usesRichCodec =
     input.kind === 'document' ||
+    input.kind === 'audio' ||
+    input.kind === 'contact' ||
     Boolean(input.fileName) ||
     Boolean(input.replyToId);
 
-  if (hasExtendedFields) {
-    const { data, error } = await sb
-      .from('messages')
-      .insert({
-        sender_username: input.sender,
-        receiver_username: input.receiver,
-        kind: input.kind,
-        body: input.body ?? '',
-        media_url: input.mediaUrl ?? '',
-        file_name: input.fileName ?? '',
-        file_size: input.fileSize ?? 0,
-        reply_to_id: input.replyToId ?? null,
-        reply_sender: input.replySender ?? '',
-        reply_preview: input.replyPreview ?? '',
-      })
-      .select('*')
-      .single();
-
-    if (!error && data) {
-      return decodeChatMessage(data as ChatMessage);
-    }
-
-    // Fallback when extended columns or 'document' check constraint are not migrated yet
+  if (usesRichCodec) {
     const encoded = encodeRichMessageFallback(input);
-    const { data: fbData, error: fbErr } = await sb
+    const { data, error } = await sb
       .from('messages')
       .insert({
         sender_username: input.sender,
@@ -416,10 +405,10 @@ export async function sendMessage(
       })
       .select('*')
       .single();
-    if (fbErr || !fbData) {
-      throw new Error(fbErr?.message || 'Failed to send message.');
+    if (error || !data) {
+      throw new Error(error?.message || 'Failed to send message.');
     }
-    return decodeChatMessage(fbData as ChatMessage);
+    return decodeChatMessage(data as ChatMessage);
   }
 
   const { data, error } = await sb
@@ -514,34 +503,43 @@ export async function uploadMediaFile(
   allowDocuments = false,
 ): Promise<{
   url: string;
-  kind: 'image' | 'video' | 'document';
+  kind: 'image' | 'video' | 'document' | 'audio';
   fileName: string;
   fileSize: number;
 }> {
-  if (file.size > MAX_MEDIA_BYTES) {
-    throw new Error('File must be smaller than 25 MB.');
-  }
   const isVideo = file.type.startsWith('video/');
   const isImage = file.type.startsWith('image/');
+  const isAudio = file.type.startsWith('audio/');
+
   if (!isVideo && !isImage && !allowDocuments) {
     throw new Error('Only image or video files are supported.');
   }
 
-  const kind: 'image' | 'video' | 'document' = isVideo
+  const processed = isImage
+    ? await compressImageFile(file, { maxDimension: 1280, quality: 0.78 })
+    : file;
+
+  if (processed.size > MAX_MEDIA_BYTES) {
+    throw new Error('File must be smaller than 25 MB.');
+  }
+
+  const kind: 'image' | 'video' | 'document' | 'audio' = isVideo
     ? 'video'
     : isImage
       ? 'image'
-      : 'document';
+      : isAudio && processed.name.startsWith('voice_')
+        ? 'audio'
+        : 'document';
 
   const ext =
-    file.name.split('.').pop()?.toLowerCase() ||
-    (isVideo ? 'mp4' : isImage ? 'jpg' : 'bin');
+    processed.name.split('.').pop()?.toLowerCase() ||
+    (isVideo ? 'mp4' : isImage ? 'jpg' : isAudio ? 'webm' : 'bin');
   const filePath = `${folder}/${username}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
 
   const { error } = await sb.storage
     .from(MEDIA_BUCKET)
-    .upload(filePath, file, {
-      contentType: file.type || 'application/octet-stream',
+    .upload(filePath, processed, {
+      contentType: processed.type || 'application/octet-stream',
       upsert: false,
     });
 
@@ -553,8 +551,8 @@ export async function uploadMediaFile(
   return {
     url: data.publicUrl,
     kind,
-    fileName: file.name,
-    fileSize: file.size,
+    fileName: processed.name,
+    fileSize: processed.size,
   };
 }
 

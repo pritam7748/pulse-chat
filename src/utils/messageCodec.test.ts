@@ -60,4 +60,47 @@ describe('messageCodec', () => {
     expect(formatFileSize(1536)).toBe('1.5 KB');
     expect(formatFileSize(2 * 1024 * 1024)).toBe('2.0 MB');
   });
+
+  it('encodes and decodes voice audio and contact cards cleanly', () => {
+    const audioEnc = encodeRichMessageFallback({
+      kind: 'audio',
+      mediaUrl: 'https://example.com/voice.webm',
+      audioDuration: 14,
+    });
+    const audioDec = decodeChatMessage({
+      id: 'a1',
+      sender_username: 'bob',
+      receiver_username: 'alice',
+      kind: audioEnc.kind,
+      body: audioEnc.body,
+      media_url: audioEnc.mediaUrl,
+      read_at: null,
+      created_at: '2026-12-10T10:00:00Z',
+    });
+    expect(audioDec.kind).toBe('audio');
+    expect(audioDec.audio_duration).toBe(14);
+    expect(summarizeMessagePreview(audioDec)).toBe('Voice message (0:14)');
+
+    const contactEnc = encodeRichMessageFallback({
+      kind: 'contact',
+      contactName: 'Rahul Sen',
+      contactPhone: '+919876543210',
+      contactUsername: 'rahul_s',
+    });
+    const contactDec = decodeChatMessage({
+      id: 'c1',
+      sender_username: 'bob',
+      receiver_username: 'alice',
+      kind: contactEnc.kind,
+      body: contactEnc.body,
+      media_url: contactEnc.mediaUrl,
+      read_at: null,
+      created_at: '2026-12-10T10:00:00Z',
+    });
+    expect(contactDec.kind).toBe('contact');
+    expect(contactDec.contact_name).toBe('Rahul Sen');
+    expect(contactDec.contact_phone).toBe('+919876543210');
+    expect(contactDec.contact_username).toBe('rahul_s');
+    expect(summarizeMessagePreview(contactDec)).toBe('Contact: Rahul Sen');
+  });
 });

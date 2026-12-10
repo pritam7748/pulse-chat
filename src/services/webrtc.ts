@@ -10,13 +10,15 @@ export interface CallSignalPayload {
     | 'end'
     | 'offer'
     | 'answer'
-    | 'ice';
+    | 'ice'
+    | 'typing';
   callId: string;
   callLogId?: string | null;
   from: string;
   fromDisplayName: string;
   to: string;
   callType: CallType;
+  typingState?: 'typing' | 'recording' | 'idle';
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
 }

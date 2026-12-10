@@ -305,6 +305,7 @@ public class PulseSyncService extends Service {
         String cleanBody = body == null ? "" : body;
         String resolvedKind = kind == null ? "text" : kind;
         String fileName = "";
+        String contactName = "";
         final String prefix = "\u200B__PCMETA__";
         final String suffix = "__PCEND__\n";
         if (cleanBody.startsWith(prefix)) {
@@ -314,6 +315,7 @@ public class PulseSyncService extends Service {
                     JSONObject meta = new JSONObject(cleanBody.substring(prefix.length(), endIdx));
                     resolvedKind = meta.optString("k", resolvedKind);
                     fileName = meta.optString("fn", "");
+                    contactName = meta.optString("cn", "");
                     cleanBody = cleanBody.substring(endIdx + suffix.length());
                 } catch (Exception ignored) {
                 }
@@ -324,6 +326,12 @@ public class PulseSyncService extends Service {
         }
         if ("video".equals(resolvedKind)) {
             return cleanBody.isEmpty() ? "Sent you a video" : "Video: " + cleanBody;
+        }
+        if ("audio".equals(resolvedKind)) {
+            return "Sent a voice message";
+        }
+        if ("contact".equals(resolvedKind)) {
+            return contactName.isEmpty() ? "Shared a contact" : "Contact: " + contactName;
         }
         if ("document".equals(resolvedKind)) {
             return fileName.isEmpty() ? "Sent you a document" : "Document: " + fileName;

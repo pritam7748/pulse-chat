@@ -18,7 +18,13 @@ export interface UserProfile {
   created_at: string;
 }
 
-export type MessageKind = 'text' | 'image' | 'video' | 'document';
+export type MessageKind =
+  | 'text'
+  | 'image'
+  | 'video'
+  | 'document'
+  | 'audio'
+  | 'contact';
 
 export interface ChatMessage {
   id: string;
@@ -29,6 +35,10 @@ export interface ChatMessage {
   media_url: string;
   file_name?: string;
   file_size?: number;
+  audio_duration?: number;
+  contact_name?: string;
+  contact_phone?: string;
+  contact_username?: string;
   reply_to_id?: string | null;
   reply_sender?: string;
   reply_preview?: string;

@@ -6,7 +6,7 @@ import { Avatar } from './components/Avatar';
 import { AuthScreen } from './components/AuthScreen';
 import { CallOverlay } from './components/CallOverlay';
 import { CallsTab } from './components/CallsTab';
-import { ChatRoom, type ReplyTarget } from './components/ChatRoom';
+import { ChatRoom, type ContactSharePayload, type ReplyTarget } from './components/ChatRoom';
 import { ChatsTab } from './components/ChatsTab';
 import { ServerSetupScreen } from './components/ServerSetupScreen';
 import { SettingsTab } from './components/SettingsTab';
@@ -95,6 +95,9 @@ export function App() {
   const [statuses, setStatuses] = useState<StatusPost[]>([]);
   const [callLogs, setCallLogs] = useState<CallLogEntry[]>([]);
   const [activePeer, setActivePeer] = useState<UserProfile | null>(null);
+  const [typingPeers, setTypingPeers] = useState<
+    Record<string, 'typing' | 'recording'>
+  >({});
 
   // WebRTC call state
   const [callSession, setCallSession] = useState<ActiveCallSession | null>(
@@ -115,10 +118,15 @@ export function App() {
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
   const disconnectGraceRef = useRef<number | null>(null);
   const connectingTimeoutRef = useRef<number | null>(null);
+  const typingTimersRef = useRef<Record<string, number>>({});
   const myProfileRef = useRef<UserProfile | null>(myProfile);
   myProfileRef.current = myProfile;
   const activePeerRef = useRef<UserProfile | null>(activePeer);
   activePeerRef.current = activePeer;
+  const activeTabRef = useRef<MainTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const profilesRef = useRef<UserProfile[]>(profiles);
+  profilesRef.current = profiles;
   const serverConfigRef = useRef<ServerConfig | null>(serverConfig);
   serverConfigRef.current = serverConfig;
 
@@ -232,6 +240,67 @@ export function App() {
     };
   }, [sb, myUsername, loadAllData]);
 
+  // Android back button + browser swipe-back returns smoothly from ChatRoom to Home
+  useEffect(() => {
+    const onPopState = () => {
+      if (activePeerRef.current) {
+        setActivePeer(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+
+    let backHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      void CapacitorApp.addListener('backButton', () => {
+        if (activePeerRef.current) {
+          window.dispatchEvent(new CustomEvent('pulsechat:back'));
+          return;
+        }
+        if (activeTabRef.current !== 'chats') {
+          setActiveTab('chats');
+          return;
+        }
+        void CapacitorApp.exitApp();
+      }).then((h) => {
+        backHandle = h;
+      });
+    }
+
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      if (backHandle) void backHandle.remove();
+    };
+  }, []);
+
+  const openChatRoom = useCallback(
+    (peer: UserProfile) => {
+      setActivePeer(peer);
+      if (
+        typeof window !== 'undefined' &&
+        (window.history.state as { pulseChatRoom?: string } | null)
+          ?.pulseChatRoom !== peer.username
+      ) {
+        window.history.pushState({ pulseChatRoom: peer.username }, '');
+      }
+      if (sb && myProfileRef.current) {
+        void markConversationRead(sb, myProfileRef.current.username, peer.username);
+      }
+    },
+    [sb],
+  );
+
+  const closeChatRoom = useCallback(() => {
+    if (
+      typeof window !== 'undefined' &&
+      (window.history.state as { pulseChatRoom?: string } | null)
+        ?.pulseChatRoom
+    ) {
+      window.history.back();
+      return;
+    }
+    setActivePeer(null);
+  }, []);
+
   // Realtime DB subscriptions (never tear down on presence heartbeats)
   useEffect(() => {
     if (!sb || !myUsername) return;
@@ -252,6 +321,12 @@ export function App() {
                 prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
               );
               if (msg.receiver_username === myUsername && !msg.deleted_for_everyone) {
+                setTypingPeers((prev) => {
+                  if (!(msg.sender_username in prev)) return prev;
+                  const copy = { ...prev };
+                  delete copy[msg.sender_username];
+                  return copy;
+                });
                 playMessageSound();
                 if (
                   document.hidden ||
@@ -542,6 +617,33 @@ export function App() {
         if (!profile) return;
         const current = callSessionRef.current;
 
+        if (signal.type === 'typing') {
+          const from = signal.from;
+          const st = signal.typingState ?? 'idle';
+          if (typingTimersRef.current[from]) {
+            window.clearTimeout(typingTimersRef.current[from]);
+            delete typingTimersRef.current[from];
+          }
+          if (st === 'idle') {
+            setTypingPeers((prev) => {
+              if (!(from in prev)) return prev;
+              const copy = { ...prev };
+              delete copy[from];
+              return copy;
+            });
+          } else {
+            setTypingPeers((prev) => ({ ...prev, [from]: st }));
+            typingTimersRef.current[from] = window.setTimeout(() => {
+              setTypingPeers((prev) => {
+                const copy = { ...prev };
+                delete copy[from];
+                return copy;
+              });
+            }, 3500);
+          }
+          return;
+        }
+
         if (signal.type === 'invite') {
           if (current) {
             void sendCallSignal(sb, signal.from, {
@@ -562,10 +664,14 @@ export function App() {
             signal.from,
             signal.callType,
           );
+          const callerProfile = profilesRef.current.find(
+            (p) => p.username === signal.from,
+          );
           setCallSession({
             callId: signal.callId,
             peerUsername: signal.from,
             peerDisplayName: signal.fromDisplayName,
+            peerAvatarUrl: callerProfile?.avatar_url,
             callType: signal.callType,
             phase: 'incoming',
             startedAt: null,
@@ -939,12 +1045,16 @@ export function App() {
     );
   }
 
-  const activeConversationMessages = activePeer
+  const resolvedActivePeer = activePeer
+    ? (profiles.find((p) => p.username === activePeer.username) ?? activePeer)
+    : null;
+
+  const activeConversationMessages = resolvedActivePeer
     ? messages.filter(
         (m) =>
           (m.sender_username === myProfile.username &&
-            m.receiver_username === activePeer.username) ||
-          (m.sender_username === activePeer.username &&
+            m.receiver_username === resolvedActivePeer.username) ||
+          (m.sender_username === resolvedActivePeer.username &&
             m.receiver_username === myProfile.username),
       )
     : [];
@@ -1014,10 +1124,7 @@ export function App() {
             isAdmin={isAdmin}
             profiles={profiles}
             messages={messages}
-            onOpenChat={(peer) => {
-              setActivePeer(peer);
-              void markConversationRead(sb, myProfile.username, peer.username);
-            }}
+            onOpenChat={(peer) => openChatRoom(peer)}
             onLookupExactUser={async (username) => {
               const found = await findExactUserForChat(
                 sb,
@@ -1134,16 +1241,29 @@ export function App() {
       </main>
 
       {/* Active 1-to-1 Chat Room */}
-      {activePeer && (
+      {resolvedActivePeer && (
         <ChatRoom
           myUsername={myProfile.username}
-          peer={activePeer}
+          peer={resolvedActivePeer}
+          knownProfiles={profiles}
           messages={activeConversationMessages}
-          onBack={() => setActivePeer(null)}
+          peerActivity={typingPeers[resolvedActivePeer.username] ?? null}
+          onBack={closeChatRoom}
+          onTypingChange={(state) => {
+            void sendCallSignal(sb, resolvedActivePeer.username, {
+              type: 'typing',
+              callId: 'typing',
+              from: myProfile.username,
+              fromDisplayName: myProfile.display_name,
+              to: resolvedActivePeer.username,
+              callType: 'audio',
+              typingState: state,
+            }).catch(() => {});
+          }}
           onSendText={async (body, replyTo?: ReplyTarget | null) => {
             const created = await sendMessage(sb, {
               sender: myProfile.username,
-              receiver: activePeer.username,
+              receiver: resolvedActivePeer.username,
               kind: 'text',
               body,
               replyToId: replyTo?.id ?? null,
@@ -1164,7 +1284,7 @@ export function App() {
             );
             const created = await sendMessage(sb, {
               sender: myProfile.username,
-              receiver: activePeer.username,
+              receiver: resolvedActivePeer.username,
               kind,
               body: caption,
               mediaUrl: url,
@@ -1177,6 +1297,62 @@ export function App() {
             setMessages((prev) =>
               prev.some((m) => m.id === created.id) ? prev : [...prev, created],
             );
+          }}
+          onSendVoice={async (file, durationSec, replyTo?: ReplyTarget | null) => {
+            const { url, fileName, fileSize } = await uploadMediaFile(
+              sb,
+              'chat',
+              myProfile.username,
+              file,
+              true,
+            );
+            const created = await sendMessage(sb, {
+              sender: myProfile.username,
+              receiver: resolvedActivePeer.username,
+              kind: 'audio',
+              mediaUrl: url,
+              fileName,
+              fileSize,
+              audioDuration: durationSec,
+              replyToId: replyTo?.id ?? null,
+              replySender: replyTo?.senderUsername,
+              replyPreview: replyTo?.preview,
+            });
+            setMessages((prev) =>
+              prev.some((m) => m.id === created.id) ? prev : [...prev, created],
+            );
+          }}
+          onSendContact={async (
+            contact: ContactSharePayload,
+            replyTo?: ReplyTarget | null,
+          ) => {
+            const created = await sendMessage(sb, {
+              sender: myProfile.username,
+              receiver: resolvedActivePeer.username,
+              kind: 'contact',
+              contactName: contact.name,
+              contactPhone: contact.phone,
+              contactUsername: contact.username,
+              replyToId: replyTo?.id ?? null,
+              replySender: replyTo?.senderUsername,
+              replyPreview: replyTo?.preview,
+            });
+            setMessages((prev) =>
+              prev.some((m) => m.id === created.id) ? prev : [...prev, created],
+            );
+          }}
+          onOpenContactChat={async (username) => {
+            const target =
+              profiles.find((p) => p.username === username) ??
+              (await findExactUserForChat(sb, username, myProfile.username));
+            if (target) {
+              setProfiles((prev) =>
+                prev.some((p) => p.username === target.username)
+                  ? prev
+                  : [target, ...prev],
+              );
+              openChatRoom(target);
+            }
           }}
           onDeleteForMe={async (messageId) => {
             await deleteMessageForMe(sb, myProfile.username, messageId);

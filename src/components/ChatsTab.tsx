@@ -3,9 +3,11 @@ import {
   AtSign,
   Camera,
   CheckCircle2,
+  Contact2,
   FileText,
   Film,
   MessageSquarePlus,
+  Mic,
   Search,
   UserCheck,
 } from 'lucide-react';
@@ -213,6 +215,20 @@ export const ChatsTab: React.FC<ChatsTabProps> = ({
                         <>
                           <Film className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                           <span>{lastMsg.body || 'Video'}</span>
+                        </>
+                      ) : lastMsg.kind === 'audio' ? (
+                        <>
+                          <Mic className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>Voice message</span>
+                        </>
+                      ) : lastMsg.kind === 'contact' ? (
+                        <>
+                          <Contact2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>
+                            {lastMsg.contact_name
+                              ? `Contact: ${lastMsg.contact_name}`
+                              : 'Shared contact'}
+                          </span>
                         </>
                       ) : lastMsg.kind === 'document' ? (
                         <>

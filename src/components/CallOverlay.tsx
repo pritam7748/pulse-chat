@@ -130,9 +130,17 @@ export const CallOverlay: React.FC<CallOverlayProps> = ({
       {/* Center Avatar for Audio Calls or Ringing */}
       {(session.callType === 'audio' || !remoteStream) && (
         <div className="relative z-10 flex items-center justify-center">
-          <div className="w-32 h-32 rounded-full bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-5xl font-extrabold shadow-[0_0_50px_rgba(16,185,129,0.35)]">
-            {session.peerDisplayName.slice(0, 1).toUpperCase()}
-          </div>
+          {session.peerAvatarUrl ? (
+            <img
+              src={session.peerAvatarUrl}
+              alt={session.peerDisplayName}
+              className="w-32 h-32 rounded-full object-cover border-4 border-emerald-400/50 shadow-[0_0_50px_rgba(16,185,129,0.35)]"
+            />
+          ) : (
+            <div className="w-32 h-32 rounded-full bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-5xl font-extrabold shadow-[0_0_50px_rgba(16,185,129,0.35)]">
+              {session.peerDisplayName.slice(0, 1).toUpperCase()}
+            </div>
+          )}
         </div>
       )}
 

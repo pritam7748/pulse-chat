@@ -302,13 +302,33 @@ public class PulseSyncService extends Service {
     }
 
     private String formatMessagePreview(String kind, String body) {
-        if ("image".equals(kind)) {
-            return body.isEmpty() ? "Sent you a photo" : "Photo: " + body;
+        String cleanBody = body == null ? "" : body;
+        String resolvedKind = kind == null ? "text" : kind;
+        String fileName = "";
+        final String prefix = "\u200B__PCMETA__";
+        final String suffix = "__PCEND__\n";
+        if (cleanBody.startsWith(prefix)) {
+            int endIdx = cleanBody.indexOf(suffix);
+            if (endIdx != -1) {
+                try {
+                    JSONObject meta = new JSONObject(cleanBody.substring(prefix.length(), endIdx));
+                    resolvedKind = meta.optString("k", resolvedKind);
+                    fileName = meta.optString("fn", "");
+                    cleanBody = cleanBody.substring(endIdx + suffix.length());
+                } catch (Exception ignored) {
+                }
+            }
         }
-        if ("video".equals(kind)) {
-            return body.isEmpty() ? "Sent you a video" : "Video: " + body;
+        if ("image".equals(resolvedKind)) {
+            return cleanBody.isEmpty() ? "Sent you a photo" : "Photo: " + cleanBody;
         }
-        return body.isEmpty() ? "New message" : body;
+        if ("video".equals(resolvedKind)) {
+            return cleanBody.isEmpty() ? "Sent you a video" : "Video: " + cleanBody;
+        }
+        if ("document".equals(resolvedKind)) {
+            return fileName.isEmpty() ? "Sent you a document" : "Document: " + fileName;
+        }
+        return cleanBody.isEmpty() ? "New message" : cleanBody;
     }
 
     private void postMessageNotification(String sender, String preview, int notifId) {

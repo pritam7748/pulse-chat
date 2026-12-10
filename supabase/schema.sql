@@ -11,6 +11,7 @@ create table if not exists public.profiles (
   phone_verified boolean not null default false,
   verification_code text not null default '',
   bio text not null default 'Hey there! I am using PulseChat.',
+  avatar_url text not null default '',
   password_hash text not null,
   password_salt text not null,
   last_seen_at timestamptz not null default now(),
@@ -20,21 +21,36 @@ create table if not exists public.profiles (
 alter table public.profiles add column if not exists phone text not null default '';
 alter table public.profiles add column if not exists phone_verified boolean not null default false;
 alter table public.profiles add column if not exists verification_code text not null default '';
+alter table public.profiles add column if not exists avatar_url text not null default '';
 
--- 2. Live 1-to-1 chat messages (text, image, video)
+-- 2. Live 1-to-1 chat messages (text, image, video, document)
 create table if not exists public.messages (
   id uuid primary key default gen_random_uuid(),
   sender_username text not null references public.profiles(username) on delete cascade,
   receiver_username text not null references public.profiles(username) on delete cascade,
-  kind text not null check (kind in ('text', 'image', 'video')),
+  kind text not null check (kind in ('text', 'image', 'video', 'document')),
   body text not null default '',
   media_url text not null default '',
+  file_name text not null default '',
+  file_size bigint not null default 0,
+  reply_to_id uuid,
+  reply_sender text not null default '',
+  reply_preview text not null default '',
+  deleted_for text[] not null default '{}',
   deleted_for_everyone boolean not null default false,
   read_at timestamptz,
   created_at timestamptz not null default now()
 );
 
 alter table public.messages add column if not exists deleted_for_everyone boolean not null default false;
+alter table public.messages add column if not exists file_name text not null default '';
+alter table public.messages add column if not exists file_size bigint not null default 0;
+alter table public.messages add column if not exists reply_to_id uuid;
+alter table public.messages add column if not exists reply_sender text not null default '';
+alter table public.messages add column if not exists reply_preview text not null default '';
+alter table public.messages add column if not exists deleted_for text[] not null default '{}';
+alter table public.messages drop constraint if exists messages_kind_check;
+alter table public.messages add constraint messages_kind_check check (kind in ('text', 'image', 'video', 'document'));
 
 create index if not exists idx_messages_pair_time
   on public.messages (sender_username, receiver_username, created_at);

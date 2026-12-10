@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
+  Camera,
   Check,
   CheckCircle2,
   Copy,
   Download,
+  Loader2,
   LogOut,
   Server,
   Share2,
@@ -14,6 +16,7 @@ import {
 import { APP_CONFIG, hasConfiguredAppConfig, isAdminUsername } from '../config';
 import type { ServerConfig, UserProfile } from '../types';
 import { encodeServerInviteCode } from '../utils/username';
+import { Avatar } from './Avatar';
 
 interface SettingsTabProps {
   profile: UserProfile;
@@ -21,6 +24,7 @@ interface SettingsTabProps {
   pendingVerifications: UserProfile[];
   onApproveVerification: (username: string) => Promise<void>;
   onRejectVerification: (username: string) => Promise<void>;
+  onUploadAvatar: (file: File) => Promise<void>;
   onSaveProfile: (patch: {
     display_name: string;
     bio: string;
@@ -41,6 +45,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   pendingVerifications,
   onApproveVerification,
   onRejectVerification,
+  onUploadAvatar,
   onSaveProfile,
   onSaveTurn,
   onOpenServerConfig,
@@ -50,7 +55,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [phone, setPhone] = useState(profile.phone);
   const [bio, setBio] = useState(profile.bio);
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [approvingUser, setApprovingUser] = useState<string | null>(null);
 
@@ -163,8 +170,51 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3 shadow-xs"
       >
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-full bg-emerald-700 text-white font-bold text-lg flex items-center justify-center">
-            {profile.display_name.slice(0, 1).toUpperCase()}
+          <div className="relative">
+            <Avatar
+              name={profile.display_name}
+              src={profile.avatar_url}
+              size="xl"
+            />
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                setUploadingAvatar(true);
+                setSavedMsg(null);
+                try {
+                  await onUploadAvatar(file);
+                  setSavedMsg('Profile picture updated!');
+                } catch (err) {
+                  setSavedMsg(
+                    err instanceof Error
+                      ? err.message
+                      : 'Failed to update profile picture.',
+                  );
+                } finally {
+                  setUploadingAvatar(false);
+                }
+              }}
+            />
+            <button
+              type="button"
+              disabled={uploadingAvatar}
+              onClick={() => avatarInputRef.current?.click()}
+              className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white border-2 border-white flex items-center justify-center shadow-sm"
+              aria-label="Change profile picture"
+              title="Change profile picture"
+            >
+              {uploadingAvatar ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Camera className="w-3.5 h-3.5" />
+              )}
+            </button>
           </div>
           <div>
             <p className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
@@ -176,6 +226,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <p className="text-xs text-emerald-700 font-semibold">
               @{profile.username}
             </p>
+            <button
+              type="button"
+              disabled={uploadingAvatar}
+              onClick={() => avatarInputRef.current?.click()}
+              className="text-[11px] font-semibold text-emerald-700 hover:underline mt-0.5"
+            >
+              {uploadingAvatar ? 'Uploading photo...' : 'Change Profile Photo'}
+            </button>
           </div>
         </div>
 

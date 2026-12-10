@@ -13,11 +13,12 @@ export interface UserProfile {
   phone_verified: boolean;
   verification_code: string;
   bio: string;
+  avatar_url?: string;
   last_seen_at: string;
   created_at: string;
 }
 
-export type MessageKind = 'text' | 'image' | 'video';
+export type MessageKind = 'text' | 'image' | 'video' | 'document';
 
 export interface ChatMessage {
   id: string;
@@ -26,6 +27,12 @@ export interface ChatMessage {
   kind: MessageKind;
   body: string;
   media_url: string;
+  file_name?: string;
+  file_size?: number;
+  reply_to_id?: string | null;
+  reply_sender?: string;
+  reply_preview?: string;
+  deleted_for?: string[];
   deleted_for_everyone?: boolean;
   read_at: string | null;
   created_at: string;
@@ -68,6 +75,7 @@ export interface ActiveCallSession {
   callId: string;
   peerUsername: string;
   peerDisplayName: string;
+  peerAvatarUrl?: string;
   callType: CallType;
   phase: CallPhase;
   startedAt: number | null;

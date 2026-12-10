@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
-import type { CallType } from '../types';
+import type { CallType, MessageKind } from '../types';
 
 export async function ensureCallNotificationPermission(): Promise<void> {
   if (Capacitor.isNativePlatform()) {
@@ -52,8 +52,9 @@ export async function notifyIncomingCallInBackground(
 
 export async function notifyNewMessageInBackground(
   senderUsername: string,
-  kind: 'text' | 'image' | 'video',
+  kind: MessageKind,
   body: string,
+  fileName?: string,
 ): Promise<void> {
   if (Capacitor.isNativePlatform()) {
     // Handled natively by PulseSyncService with custom pulse_msg.wav when minimized/closed
@@ -69,7 +70,11 @@ export async function notifyNewMessageInBackground(
         ? body
           ? `Video: ${body}`
           : 'Sent you a video'
-        : body || 'New message';
+        : kind === 'document'
+          ? fileName
+            ? `Document: ${fileName}`
+            : body || 'Sent you a document'
+          : body || 'New message';
 
   if (
     typeof Notification !== 'undefined' &&

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { CircleDot, Download, MessageCircle, Phone, Settings } from 'lucide-react';
+import { Avatar } from './components/Avatar';
 import { AuthScreen } from './components/AuthScreen';
 import { CallOverlay } from './components/CallOverlay';
 import { CallsTab } from './components/CallsTab';
-import { ChatRoom } from './components/ChatRoom';
+import { ChatRoom, type ReplyTarget } from './components/ChatRoom';
 import { ChatsTab } from './components/ChatsTab';
 import { ServerSetupScreen } from './components/ServerSetupScreen';
 import { SettingsTab } from './components/SettingsTab';
@@ -25,6 +26,7 @@ import {
   approvePhoneVerification,
   createRingingCallLog,
   deleteMessageForEveryone,
+  deleteMessageForMe,
   deleteStatus,
   fetchActiveStatuses,
   fetchAllProfiles,
@@ -44,6 +46,7 @@ import {
   updateCallLogStatus,
   updateMyProfile,
   uploadMediaFile,
+  uploadProfileAvatar,
 } from './services/chatApi';
 import {
   clearCurrentUsername,
@@ -71,6 +74,7 @@ import type {
   StatusPost,
   UserProfile,
 } from './types';
+import { decodeChatMessage } from './utils/messageCodec';
 import { playMessageSound, startRingtone, stopRingtone } from './utils/sound';
 
 type MainTab = 'chats' | 'status' | 'calls' | 'settings';
@@ -239,7 +243,7 @@ export function App() {
         { event: '*', schema: 'public', table: 'messages' },
         (payload) => {
           if (payload.eventType === 'INSERT') {
-            const msg = payload.new as ChatMessage;
+            const msg = decodeChatMessage(payload.new as ChatMessage);
             if (
               msg.sender_username === myUsername ||
               msg.receiver_username === myUsername
@@ -257,6 +261,7 @@ export function App() {
                     msg.sender_username,
                     msg.kind,
                     msg.body,
+                    msg.file_name,
                   );
                 }
                 const peerName = msg.sender_username;
@@ -283,7 +288,11 @@ export function App() {
               }
             }
           } else if (payload.eventType === 'UPDATE') {
-            const updated = payload.new as ChatMessage;
+            const updated = decodeChatMessage(payload.new as ChatMessage);
+            if ((updated.deleted_for ?? []).includes(myUsername)) {
+              setMessages((prev) => prev.filter((m) => m.id !== updated.id));
+              return;
+            }
             setMessages((prev) =>
               prev.map((m) => (m.id === updated.id ? updated : m)),
             );
@@ -696,6 +705,7 @@ export function App() {
       callId,
       peerUsername: peer.username,
       peerDisplayName: peer.display_name,
+      peerAvatarUrl: peer.avatar_url,
       callType,
       phase: 'outgoing',
       startedAt: null,
@@ -955,10 +965,10 @@ export function App() {
       <header className="sticky top-0 z-30 bg-emerald-900 text-white px-4 py-3 safe-top shadow-sm">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="./logo.jpg"
-              alt="PulseChat"
-              className="w-8 h-8 rounded-lg object-cover border border-white/15 shrink-0"
+            <Avatar
+              name={myProfile.display_name}
+              src={myProfile.avatar_url}
+              size="sm"
             />
             <div className="min-w-0">
               <h1 className="text-base font-bold truncate">
@@ -1097,6 +1107,12 @@ export function App() {
                 prev.filter((p) => p.username !== username),
               );
             }}
+            onUploadAvatar={async (file) => {
+              const url = await uploadProfileAvatar(sb, myProfile.username, file);
+              setMyProfile((prev) =>
+                prev ? { ...prev, avatar_url: url } : prev,
+              );
+            }}
             onSaveProfile={async (patch) => {
               await updateMyProfile(sb, myProfile.username, patch);
               setMyProfile((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -1124,23 +1140,27 @@ export function App() {
           peer={activePeer}
           messages={activeConversationMessages}
           onBack={() => setActivePeer(null)}
-          onSendText={async (body) => {
+          onSendText={async (body, replyTo?: ReplyTarget | null) => {
             const created = await sendMessage(sb, {
               sender: myProfile.username,
               receiver: activePeer.username,
               kind: 'text',
               body,
+              replyToId: replyTo?.id ?? null,
+              replySender: replyTo?.senderUsername,
+              replyPreview: replyTo?.preview,
             });
             setMessages((prev) =>
               prev.some((m) => m.id === created.id) ? prev : [...prev, created],
             );
           }}
-          onSendMedia={async (file, caption) => {
-            const { url, kind } = await uploadMediaFile(
+          onSendMedia={async (file, caption, replyTo?: ReplyTarget | null) => {
+            const { url, kind, fileName, fileSize } = await uploadMediaFile(
               sb,
               'chat',
               myProfile.username,
               file,
+              true,
             );
             const created = await sendMessage(sb, {
               sender: myProfile.username,
@@ -1148,10 +1168,19 @@ export function App() {
               kind,
               body: caption,
               mediaUrl: url,
+              fileName,
+              fileSize,
+              replyToId: replyTo?.id ?? null,
+              replySender: replyTo?.senderUsername,
+              replyPreview: replyTo?.preview,
             });
             setMessages((prev) =>
               prev.some((m) => m.id === created.id) ? prev : [...prev, created],
             );
+          }}
+          onDeleteForMe={async (messageId) => {
+            await deleteMessageForMe(sb, myProfile.username, messageId);
+            setMessages((prev) => prev.filter((m) => m.id !== messageId));
           }}
           onDeleteForEveryone={async (messageId) => {
             await deleteMessageForEveryone(sb, messageId);

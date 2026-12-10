@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import type { CallLogEntry, CallType, UserProfile } from '../types';
 import { formatRelativeTime } from '../utils/username';
+import { Avatar } from './Avatar';
 
 interface CallsTabProps {
   myUsername: string;
@@ -69,9 +70,11 @@ export const CallsTab: React.FC<CallsTabProps> = ({
                 className="px-4 py-3 flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-700 font-bold text-sm flex items-center justify-center shrink-0">
-                    {peerProfile.display_name.slice(0, 1).toUpperCase()}
-                  </div>
+                  <Avatar
+                    name={peerProfile.display_name}
+                    src={peerProfile.avatar_url}
+                    size="md"
+                  />
                   <div className="min-w-0">
                     <p
                       className={`text-sm font-bold truncate ${

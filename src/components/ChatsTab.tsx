@@ -3,6 +3,7 @@ import {
   AtSign,
   Camera,
   CheckCircle2,
+  FileText,
   Film,
   MessageSquarePlus,
   Search,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { ChatMessage, UserProfile } from '../types';
 import { formatTimeShort, isUserOnline } from '../utils/username';
+import { Avatar } from './Avatar';
 
 interface ChatsTabProps {
   myUsername: string;
@@ -180,14 +182,12 @@ export const ChatsTab: React.FC<ChatsTabProps> = ({
                 className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 text-left transition"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="relative shrink-0">
-                    <div className="w-12 h-12 rounded-full bg-gradient-to-br from-emerald-600 to-teal-700 text-white font-bold text-lg flex items-center justify-center">
-                      {profile.display_name.slice(0, 1).toUpperCase()}
-                    </div>
-                    {online && (
-                      <span className="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-emerald-400 border-2 border-white" />
-                    )}
-                  </div>
+                  <Avatar
+                    name={profile.display_name}
+                    src={profile.avatar_url}
+                    size="lg"
+                    online={online}
+                  />
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -213,6 +213,13 @@ export const ChatsTab: React.FC<ChatsTabProps> = ({
                         <>
                           <Film className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                           <span>{lastMsg.body || 'Video'}</span>
+                        </>
+                      ) : lastMsg.kind === 'document' ? (
+                        <>
+                          <FileText className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>
+                            {lastMsg.file_name || lastMsg.body || 'Document'}
+                          </span>
                         </>
                       ) : (
                         <span>
@@ -277,14 +284,12 @@ export const ChatsTab: React.FC<ChatsTabProps> = ({
                     className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 text-left"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="relative shrink-0">
-                        <div className="w-10 h-10 rounded-full bg-slate-800 text-white font-bold text-sm flex items-center justify-center">
-                          {p.display_name.slice(0, 1).toUpperCase()}
-                        </div>
-                        {online && (
-                          <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-400 border-2 border-white" />
-                        )}
-                      </div>
+                      <Avatar
+                        name={p.display_name}
+                        src={p.avatar_url}
+                        size="md"
+                        online={online}
+                      />
                       <div className="min-w-0">
                         <p className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
                           <span>{p.display_name}</span>

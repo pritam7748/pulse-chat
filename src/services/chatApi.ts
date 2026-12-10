@@ -9,6 +9,12 @@ import type {
   UserProfile,
 } from '../types';
 import {
+  addDeletedForMeId,
+  decodeChatMessage,
+  encodeRichMessageFallback,
+  loadDeletedForMeIds,
+} from '../utils/messageCodec';
+import {
   generateSalt,
   hashSecret,
   normalizeUsername,
@@ -17,9 +23,64 @@ import {
 
 const MEDIA_BUCKET = 'pulse-media';
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB
+
+const avatarCache = new Map<string, string>();
 
 const PROFILE_PUBLIC_COLS =
   'username, display_name, phone, phone_verified, verification_code, bio, last_seen_at, created_at';
+
+async function resolveAvatarUrl(
+  sb: SupabaseClient,
+  username: string,
+  existingUrl?: string,
+): Promise<string> {
+  if (existingUrl) {
+    avatarCache.set(username, existingUrl);
+    return existingUrl;
+  }
+  const cached = avatarCache.get(username);
+  if (cached !== undefined) return cached;
+
+  try {
+    const { data, error } = await sb.storage
+      .from(MEDIA_BUCKET)
+      .list(`avatars/${username}`, {
+        limit: 1,
+        sortBy: { column: 'created_at', order: 'desc' },
+      });
+    if (!error && data && data.length > 0 && data[0].name) {
+      const { data: urlData } = sb.storage
+        .from(MEDIA_BUCKET)
+        .getPublicUrl(`avatars/${username}/${data[0].name}`);
+      avatarCache.set(username, urlData.publicUrl);
+      return urlData.publicUrl;
+    }
+  } catch {
+    // Ignore storage list error
+  }
+  avatarCache.set(username, '');
+  return '';
+}
+
+export async function hydrateProfileAvatar(
+  sb: SupabaseClient,
+  profile: UserProfile,
+): Promise<UserProfile> {
+  const avatar_url = await resolveAvatarUrl(
+    sb,
+    profile.username,
+    profile.avatar_url,
+  );
+  return { ...profile, avatar_url };
+}
+
+export async function hydrateProfilesAvatars(
+  sb: SupabaseClient,
+  profiles: UserProfile[],
+): Promise<UserProfile[]> {
+  return Promise.all(profiles.map((p) => hydrateProfileAvatar(sb, p)));
+}
 
 function generateVerificationCode(): string {
   const num = Math.floor(1000 + Math.random() * 9000);
@@ -113,16 +174,18 @@ export async function signInAccount(
     .update({ last_seen_at: new Date().toISOString() })
     .eq('username', check.normalized);
 
-  return {
+  const base: UserProfile = {
     username: data.username as string,
     display_name: data.display_name as string,
     phone: (data.phone as string) || '',
     phone_verified: Boolean(data.phone_verified),
     verification_code: (data.verification_code as string) || '',
     bio: (data.bio as string) || '',
+    avatar_url: (data.avatar_url as string) || undefined,
     last_seen_at: new Date().toISOString(),
     created_at: data.created_at as string,
   };
+  return hydrateProfileAvatar(sb, base);
 }
 
 export async function approvePhoneVerification(
@@ -156,7 +219,8 @@ export async function fetchProfile(
     .select(PROFILE_PUBLIC_COLS)
     .eq('username', username)
     .maybeSingle();
-  return (data as UserProfile | null) ?? null;
+  if (!data) return null;
+  return hydrateProfileAvatar(sb, data as UserProfile);
 }
 
 export async function findExactUserForChat(
@@ -172,7 +236,43 @@ export async function findExactUserForChat(
     .eq('username', clean)
     .eq('phone_verified', true)
     .maybeSingle();
-  return (data as UserProfile | null) ?? null;
+  if (!data) return null;
+  return hydrateProfileAvatar(sb, data as UserProfile);
+}
+
+export async function uploadProfileAvatar(
+  sb: SupabaseClient,
+  username: string,
+  file: File,
+): Promise<string> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose an image file for your profile picture.');
+  }
+  if (file.size > MAX_AVATAR_BYTES) {
+    throw new Error('Profile picture must be smaller than 5 MB.');
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const filePath = `avatars/${username}/avatar_${Date.now()}.${ext}`;
+  const { error } = await sb.storage.from(MEDIA_BUCKET).upload(filePath, file, {
+    contentType: file.type || 'image/jpeg',
+    upsert: true,
+  });
+  if (error) {
+    throw new Error(`Profile picture upload failed: ${error.message}`);
+  }
+
+  const { data } = sb.storage.from(MEDIA_BUCKET).getPublicUrl(filePath);
+  const publicUrl = data.publicUrl;
+  avatarCache.set(username, publicUrl);
+
+  // Save to DB column if migrated (ignore error cleanly if column isn't added yet)
+  await sb
+    .from('profiles')
+    .update({ avatar_url: publicUrl, last_seen_at: new Date().toISOString() })
+    .eq('username', username);
+
+  return publicUrl;
 }
 
 export async function updateMyProfile(
@@ -208,7 +308,7 @@ export async function fetchAllProfiles(
     .order('last_seen_at', { ascending: false })
     .limit(100);
   if (error) throw new Error(error.message);
-  return (data as UserProfile[]) ?? [];
+  return hydrateProfilesAvatars(sb, (data as UserProfile[]) ?? []);
 }
 
 export async function fetchChatContactsProfiles(
@@ -238,7 +338,7 @@ export async function fetchChatContactsProfiles(
     .select(PROFILE_PUBLIC_COLS)
     .in('username', Array.from(names));
   if (error) throw new Error(error.message);
-  return (data as UserProfile[]) ?? [];
+  return hydrateProfilesAvatars(sb, (data as UserProfile[]) ?? []);
 }
 
 export async function fetchMessagesForUser(
@@ -252,7 +352,13 @@ export async function fetchMessagesForUser(
     .order('created_at', { ascending: true })
     .limit(500);
   if (error) throw new Error(error.message);
-  return (data as ChatMessage[]) ?? [];
+  const deletedLocal = new Set(loadDeletedForMeIds(myUsername));
+  return ((data as ChatMessage[]) ?? [])
+    .map(decodeChatMessage)
+    .filter(
+      (m) =>
+        !deletedLocal.has(m.id) && !(m.deleted_for ?? []).includes(myUsername),
+    );
 }
 
 export async function sendMessage(
@@ -263,8 +369,59 @@ export async function sendMessage(
     kind: MessageKind;
     body?: string;
     mediaUrl?: string;
+    fileName?: string;
+    fileSize?: number;
+    replyToId?: string | null;
+    replySender?: string;
+    replyPreview?: string;
   },
 ): Promise<ChatMessage> {
+  const hasExtendedFields =
+    input.kind === 'document' ||
+    Boolean(input.fileName) ||
+    Boolean(input.replyToId);
+
+  if (hasExtendedFields) {
+    const { data, error } = await sb
+      .from('messages')
+      .insert({
+        sender_username: input.sender,
+        receiver_username: input.receiver,
+        kind: input.kind,
+        body: input.body ?? '',
+        media_url: input.mediaUrl ?? '',
+        file_name: input.fileName ?? '',
+        file_size: input.fileSize ?? 0,
+        reply_to_id: input.replyToId ?? null,
+        reply_sender: input.replySender ?? '',
+        reply_preview: input.replyPreview ?? '',
+      })
+      .select('*')
+      .single();
+
+    if (!error && data) {
+      return decodeChatMessage(data as ChatMessage);
+    }
+
+    // Fallback when extended columns or 'document' check constraint are not migrated yet
+    const encoded = encodeRichMessageFallback(input);
+    const { data: fbData, error: fbErr } = await sb
+      .from('messages')
+      .insert({
+        sender_username: input.sender,
+        receiver_username: input.receiver,
+        kind: encoded.kind,
+        body: encoded.body,
+        media_url: encoded.mediaUrl,
+      })
+      .select('*')
+      .single();
+    if (fbErr || !fbData) {
+      throw new Error(fbErr?.message || 'Failed to send message.');
+    }
+    return decodeChatMessage(fbData as ChatMessage);
+  }
+
   const { data, error } = await sb
     .from('messages')
     .insert({
@@ -279,7 +436,33 @@ export async function sendMessage(
   if (error || !data) {
     throw new Error(error?.message || 'Failed to send message.');
   }
-  return data as ChatMessage;
+  return decodeChatMessage(data as ChatMessage);
+}
+
+export async function deleteMessageForMe(
+  sb: SupabaseClient,
+  myUsername: string,
+  messageId: string,
+): Promise<void> {
+  addDeletedForMeId(myUsername, messageId);
+  try {
+    const { data } = await sb
+      .from('messages')
+      .select('deleted_for')
+      .eq('id', messageId)
+      .maybeSingle();
+    if (data && Array.isArray((data as { deleted_for?: string[] }).deleted_for)) {
+      const current = (data as { deleted_for: string[] }).deleted_for;
+      if (!current.includes(myUsername)) {
+        await sb
+          .from('messages')
+          .update({ deleted_for: [...current, myUsername] })
+          .eq('id', messageId);
+      }
+    }
+  } catch {
+    // Ignore when DB column isn't migrated; local persistence still hides it
+  }
 }
 
 export async function deleteMessageForEveryone(
@@ -328,23 +511,39 @@ export async function uploadMediaFile(
   folder: 'chat' | 'status',
   username: string,
   file: File,
-): Promise<{ url: string; kind: 'image' | 'video' }> {
+  allowDocuments = false,
+): Promise<{
+  url: string;
+  kind: 'image' | 'video' | 'document';
+  fileName: string;
+  fileSize: number;
+}> {
   if (file.size > MAX_MEDIA_BYTES) {
     throw new Error('File must be smaller than 25 MB.');
   }
   const isVideo = file.type.startsWith('video/');
   const isImage = file.type.startsWith('image/');
-  if (!isVideo && !isImage) {
+  if (!isVideo && !isImage && !allowDocuments) {
     throw new Error('Only image or video files are supported.');
   }
 
+  const kind: 'image' | 'video' | 'document' = isVideo
+    ? 'video'
+    : isImage
+      ? 'image'
+      : 'document';
+
   const ext =
-    file.name.split('.').pop()?.toLowerCase() || (isVideo ? 'mp4' : 'jpg');
+    file.name.split('.').pop()?.toLowerCase() ||
+    (isVideo ? 'mp4' : isImage ? 'jpg' : 'bin');
   const filePath = `${folder}/${username}/${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
 
   const { error } = await sb.storage
     .from(MEDIA_BUCKET)
-    .upload(filePath, file, { contentType: file.type, upsert: false });
+    .upload(filePath, file, {
+      contentType: file.type || 'application/octet-stream',
+      upsert: false,
+    });
 
   if (error) {
     throw new Error(`Media upload failed: ${error.message}`);
@@ -353,7 +552,9 @@ export async function uploadMediaFile(
   const { data } = sb.storage.from(MEDIA_BUCKET).getPublicUrl(filePath);
   return {
     url: data.publicUrl,
-    kind: isVideo ? 'video' : 'image',
+    kind,
+    fileName: file.name,
+    fileSize: file.size,
   };
 }
 
